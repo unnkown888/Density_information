@@ -1,0 +1,149 @@
+:root {
+  --bg: #f4f5f7;
+  --card: #ffffff;
+  --ink: #1d2433;
+  --muted: #667085;
+  --line: #e3e6ec;
+  --accent: #2f5bea;
+  --accent-ink: #ffffff;
+  --ok: #138a52;
+  --bad: #c43d3d;
+  --warn: #b26a00;
+  --radius: 14px;
+  /* ขนาดพื้นที่แสดงข้อความ: คงที่ทุกระดับ เพื่อให้ "ความหนาแน่น" = ปริมาณข้อมูลต่อพื้นที่เท่ากัน */
+  --passage-w: 1000px;
+  --passage-h: 500px;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  font-family: 'Sarabun', 'Noto Sans Thai', 'Leelawadee UI', Tahoma, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  line-height: 1.6;
+}
+#app { padding: 32px 16px 48px; min-height: 100vh; }
+
+h1, h2, h3 { line-height: 1.3; margin: 0 0 .5em; }
+h1 { font-size: 1.9rem; }
+h2 { font-size: 1.35rem; margin-top: 1.4em; }
+.card > h2:first-child, .card > h1:first-child { margin-top: 0; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 36px;
+  margin: 0 auto;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .04);
+}
+.narrow { max-width: 680px; }
+.wide { max-width: 1120px; }
+.center { text-align: center; }
+
+.eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .02em; margin: 0 0 .4em; }
+.lead { font-size: 1.08rem; color: #3a4356; }
+.muted { color: var(--muted); }
+.small { font-size: .88rem; }
+.req { color: var(--bad); }
+.ok { color: var(--ok); }
+.bad { color: var(--bad); }
+
+/* ---------- ฟอร์ม ---------- */
+.form { margin-top: 24px; display: grid; gap: 18px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+label { display: grid; gap: 6px; font-weight: 500; }
+label small { color: var(--muted); font-weight: 400; }
+input, select {
+  font: inherit; padding: 10px 12px; border: 1px solid #cfd4dc; border-radius: 10px; background: #fff; color: var(--ink);
+}
+input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+label.check { display: flex; align-items: flex-start; gap: 10px; font-weight: 400; }
+label.check input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
+
+.settings { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 14px; }
+.settings summary { cursor: pointer; color: var(--muted); }
+.settings-body { display: grid; gap: 12px; padding-top: 12px; }
+
+/* ---------- ปุ่ม ---------- */
+.actions { display: flex; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.actions.center { justify-content: center; margin-top: 24px; }
+.btn {
+  font: inherit; font-weight: 600; cursor: pointer;
+  padding: 11px 20px; border-radius: 10px; border: 1px solid #cfd4dc;
+  background: #fff; color: var(--ink); display: inline-flex; align-items: center;
+}
+.btn:hover { background: #f0f2f5; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.07); }
+.btn.ghost { background: transparent; }
+.btn.danger { color: var(--bad); border-color: #efc2c2; }
+.btn.lg { font-size: 1.15rem; padding: 14px 36px; }
+.link { background: none; border: 0; font: inherit; cursor: pointer; color: var(--accent); padding: 0; }
+.link.danger { color: var(--bad); }
+
+.steps { padding-left: 1.3em; display: grid; gap: 8px; }
+.question-big { font-size: 1.6rem; margin: .3em 0 .8em; }
+
+.stats { display: flex; justify-content: center; gap: 16px; margin-top: 20px; }
+.stats div { border: 1px solid var(--line); border-radius: 12px; padding: 16px 24px; min-width: 160px; display: grid; }
+.stats span { font-size: 1.8rem; font-weight: 700; }
+.stats small { color: var(--muted); }
+
+/* ---------- หน้าทำข้อ ---------- */
+.trial { max-width: var(--passage-w); margin: 0 auto; }
+.trial-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.pill { background: #e8edfd; color: var(--accent); font-weight: 600; padding: 4px 12px; border-radius: 999px; font-size: .92rem; }
+.timer { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.qbox {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 20px; margin-bottom: 14px;
+}
+.qtext { font-size: 1.2rem; font-weight: 600; margin: 0 0 12px; }
+.options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.opt {
+  font: inherit; font-size: 1.02rem; cursor: pointer; padding: 10px 12px; border-radius: 10px;
+  border: 1.5px solid #cfd4dc; background: #fff; color: var(--ink);
+}
+.opt:hover { border-color: var(--accent); background: #f3f6ff; }
+
+.passage {
+  width: 100%;
+  height: var(--passage-h);
+  overflow: auto;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: var(--pad);
+  font-size: var(--fs);
+  line-height: var(--lh);
+  /* กันการคัดลอก/ไฮไลต์ข้อความ */
+  user-select: none;
+  -webkit-user-select: none;
+}
+.passage h3 { font-size: 1.15em; margin-bottom: .6em; }
+.passage-body { column-count: var(--cols); column-gap: 28px; }
+.passage-body p { margin: 0 0 .8em; text-indent: 2em; break-inside: avoid-column; }
+
+/* ---------- หน้าผู้วิจัย ---------- */
+.admin-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.actions.wrap { flex-wrap: wrap; }
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; background: #fafbfc; }
+td { font-variant-numeric: tabular-nums; }
+.barcol { width: 22%; min-width: 140px; }
+.bar { height: 10px; background: #eef0f4; border-radius: 99px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.tag { font-size: .8rem; padding: 2px 8px; border-radius: 99px; font-weight: 600; }
+.tag.ok { background: #e3f5ec; color: var(--ok); }
+.tag.warn { background: #fdf1de; color: var(--warn); }
+
+@media (max-width: 720px) {
+  .card { padding: 24px; }
+  .grid2 { grid-template-columns: 1fr; }
+  .options { grid-template-columns: 1fr 1fr; }
+}
