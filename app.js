@@ -1,6 +1,7 @@
 /* =====================================================================
  * เว็บไซต์ทดลอง: ความหนาแน่นของข้อมูลบนหน้าจอ กับการค้นหาข้อมูล
  * ข้อมูลทั้งหมดเก็บใน localStorage ของเบราว์เซอร์เครื่องที่ใช้ทดลอง
+ * ไฟล์นี้ = ฝั่งผู้เข้าร่วม การจับเวลา และการบันทึก | admin.js = ฝั่งผู้วิจัย
  * ===================================================================== */
 
 const DB_KEY = 'density_experiment_db_v3';
@@ -8,6 +9,9 @@ const DB_KEY = 'density_experiment_db_v3';
 const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
+const PLANNED_PARTICIPANTS = 36;
+const REST_MS = 30000; // เวลาพักระหว่างชุด ไม่รวมในเวลาตอบ
+const CLICK_GUARD_MS = 300; // ไม่รับคลิกทันทีหลังเปลี่ยนหน้า กันดับเบิลคลิกข้ามหน้า
 const TOPIC_SETS = ['A', 'B', 'C'];
 const OPTION_LABELS = ['ก', 'ข', 'ค', 'ง'];
 const PERMS = [
@@ -24,6 +28,7 @@ const DEFAULT_SETTINGS = {
 };
 
 const app = document.getElementById('app');
+let screenAt = 0;
 let run = null; // สถานะของการทดลองที่กำลังดำเนินอยู่
 
 /* ---------------- ยูทิลิตี ---------------- */
@@ -45,13 +50,8 @@ function sd(xs) {
   const m = mean(xs);
   return Math.sqrt(xs.reduce((a, b) => a + (b - m) ** 2, 0) / (xs.length - 1));
 }
-function median(xs) {
-  if (!xs.length) return NaN;
-  const s = xs.slice().sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
 const fmtNum = (x, d = 2) => (Number.isFinite(x) ? x.toFixed(d) : '–');
+const participantCode = (no) => `P${String(no).padStart(3, '0')}`; // เลขที่ 12 → P012
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleString('th-TH') : '–');
 
 /* ---------------- ที่เก็บข้อมูล ---------------- */
@@ -65,10 +65,60 @@ function upsertSession(session) {
   if (i >= 0) db.sessions[i] = session; else db.sessions.push(session);
   saveDB(db);
 }
+// บันทึกให้สำเร็จก่อน จึงไปหน้าถัดไป
+function persistThen(next) {
+  try { upsertSession(run.session); } catch (err) {
+    run.retry = next;
+    return renderSaveError(err);
+  }
+  return next();
+}
 function loadSettings() {
   try { return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY)) }; } catch { return { ...DEFAULT_SETTINGS }; }
 }
 function saveSettings(s) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); }
+
+/* ---------------- สถานะข้อมูลและสรุปรายชุด ---------------- */
+const STATUS_LABELS = { complete: 'สมบูรณ์', missing: 'ขาดหาย', error: 'มีข้อผิดพลาด' };
+const REASON_LABELS = { left_page: 'ออกนอกหน้าระหว่างทำ', script_error: 'ระบบเกิดข้อผิดพลาด', invalid_time: 'เวลาไม่ถูกต้อง', not_answered: 'ไม่ได้ตอบ' };
+const validTime = (ms) => Number.isFinite(ms) && ms > 0;
+
+// คืนครบ 10 ข้อเสมอ ข้อที่ไม่ได้ทำเป็น "ขาดหาย" และเวลาเป็นค่าว่าง (ไม่ใช่ศูนย์)
+function sectionTrials(session, level) {
+  const block = session.order.indexOf(level) + 1;
+  return session.itemOrder[level].map((itemNo, i) => {
+    const t = session.trials.find((x) => x.level === level && x.itemNo === itemNo);
+    if (t) {
+      const reason = t.statusReason || (t.leftPage ? 'left_page' : '') || (validTime(t.rtMs) ? '' : 'invalid_time');
+      return { ...t, status: reason ? 'error' : 'complete', statusReason: reason };
+    }
+    const item = TOPICS.find((x) => x.set === session.setMap[level] && x.itemNo === itemNo);
+    return {
+      trialOverall: (block - 1) * 10 + i + 1, block, trialInBlock: i + 1, level, levelLabel: DENSITY_LEVELS[level].label,
+      topicSet: item.set, itemId: item.id, itemNo, itemType: item.type, question: item.question,
+      chosenLabel: null, chosen: null, correctLabel: OPTION_LABELS[item.correctIndex], correctAnswer: item.options[item.correctIndex],
+      isCorrect: null, rtMs: null, status: 'missing', statusReason: 'not_answered',
+    };
+  });
+}
+
+// เวลาคิดจากข้อที่สถานะ "สมบูรณ์" เท่านั้น ความแม่นยำคิดจากทุกข้อที่ตอบ
+function sectionStats(rows) {
+  const answered = rows.filter((t) => t.status !== 'missing');
+  const timed = rows.filter((t) => t.status === 'complete');
+  const times = (list) => list.map((t) => t.rtMs / 1000);
+  const correct = answered.filter((t) => t.isCorrect).length;
+  return {
+    n: rows.length, answered: answered.length, correct, wrong: answered.length - correct, missing: rows.length - answered.length,
+    accuracy: answered.length ? (100 * correct) / answered.length : NaN,
+    nTime: timed.length,
+    total: timed.length ? times(timed).reduce((a, b) => a + b, 0) : NaN,
+    mean: mean(times(timed)),
+    sd: sd(times(timed)),
+    meanCorrect: mean(times(timed.filter((t) => t.isCorrect))),
+    meanWrong: mean(times(timed.filter((t) => !t.isCorrect))),
+  };
+}
 
 /* ---------------- สร้างแผนการทดลอง ---------------- */
 function makeTrial(item, passage, extra = {}) {
@@ -100,18 +150,20 @@ function buildPlan(participantNo, settings) {
 /* ---------------- หน้าจอ ---------------- */
 function setScreen(html) {
   app.innerHTML = html;
+  screenAt = performance.now();
   window.scrollTo(0, 0);
 }
 
 function renderStart() {
   stopTrialGuards();
+  run = null;
   const db = loadDB();
   const settings = loadSettings();
   setScreen(`
   <section class="card narrow">
     <p class="eyebrow">โครงงานวิจัย</p>
     <h1>ความหนาแน่นของข้อมูลบนหน้าจอ<br>กับความสามารถในการค้นหาข้อมูล</h1>
-    <p class="lead">การทดลองนี้มี 3 ชุด ชุดละ 10 ข้อ แต่ละข้อให้คุณค้นหาคำตอบของคำถามจากบทความสั้น 1 เรื่อง
+    <p class="lead">การทดลองนี้มี 3 ชุด ชุดละ 10 ข้อ พักระหว่างชุด 30 วินาที แต่ละข้อให้คุณค้นหาคำตอบของคำถามจากบทความสั้น 1 เรื่อง
     ระบบจะบันทึกเวลาที่ใช้และความถูกต้องของคำตอบ ใช้เวลาประมาณ 15–20 นาที</p>
 
     <form id="start-form" class="form" autocomplete="off">
@@ -149,12 +201,13 @@ function renderStart() {
           <label class="check"><input type="checkbox" name="practice" ${settings.practice ? 'checked' : ''}> มีข้อฝึกหัดก่อนเริ่ม (ไม่บันทึกผล)</label>
           <label class="check"><input type="checkbox" name="shuffleQuestions" ${settings.shuffleQuestions ? 'checked' : ''}> สุ่มลำดับคำถามภายในแต่ละชุด</label>
           <label class="check"><input type="checkbox" name="showTimer" ${settings.showTimer ? 'checked' : ''}> แสดงนาฬิกาจับเวลาให้ผู้เข้าร่วมเห็น</label>
+          <div><button type="button" class="btn" data-action="admin">ดูผลการทดลอง (ผู้วิจัย)</button></div>
         </div>
       </details>
 
+      <p class="error" id="start-error" role="alert" hidden></p>
       <div class="actions">
         <button type="submit" class="btn primary">เริ่มการทดลอง</button>
-        <button type="button" class="btn ghost" data-action="admin">ดูผลการทดลอง (ผู้วิจัย)</button>
       </div>
     </form>
     <p class="muted small">ผลที่บันทึกแล้วในเครื่องนี้: ${db.sessions.length} คน</p>
@@ -171,8 +224,16 @@ function renderStart() {
     };
     saveSettings(newSettings);
     const no = parseInt(f.get('no'), 10);
-    const existing = loadDB().sessions.find((s) => Number(s.participantNo) === no);
-    if (existing && !confirm(`เลขที่ ${no} มีผลบันทึกแล้ว (${existing.name}) ต้องการใช้เลขที่นี้ซ้ำหรือไม่?`)) return;
+    // เลขที่ซ้ำไม่ได้ ยกเว้นครั้งก่อนเปิดค้างไว้โดยยังไม่ได้ตอบสักข้อ
+    const db2 = loadDB();
+    if (db2.sessions.some((x) => Number(x.participantNo) === no && x.trials.length)) {
+      const box = document.getElementById('start-error');
+      box.textContent = `เลขที่ ${no} มีผลบันทึกในเครื่องนี้แล้ว กรุณาตรวจเลขที่ หรือแจ้งผู้วิจัย`;
+      box.hidden = false;
+      return;
+    }
+    db2.sessions = db2.sessions.filter((x) => Number(x.participantNo) !== no);
+    saveDB(db2);
     startRun({
       name: String(f.get('name')).trim(),
       participantNo: no,
@@ -199,9 +260,11 @@ function startRun(participant, settings) {
     itemOrder: plan.itemOrder, // ลำดับข้อที่แสดงในแต่ละระดับ
     screen: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
     trials: [],
+    rests: [], // เวลาพักจริงระหว่างชุด แยกจากเวลาตอบ
+    events: [], // การออกจากหน้าและข้อผิดพลาด
   };
   run = { session, plan, settings, phase: 'practice', idx: 0 };
-  renderInstructions();
+  persistThen(renderInstructions);
 }
 
 function renderInstructions() {
@@ -212,8 +275,10 @@ function renderInstructions() {
       <li>ในแต่ละข้อ ระบบจะแสดง <b>คำถาม</b> ให้อ่านก่อน</li>
       <li>เมื่อพร้อมให้กดปุ่ม <b>“เริ่มค้นหา”</b> ข้อความจะปรากฏและ<b>เริ่มจับเวลาทันที</b></li>
       <li>ค้นหาคำตอบจากข้อความบนหน้าจอ แล้วคลิกเลือกคำตอบที่ถูกต้อง <b>ให้เร็วและแม่นยำที่สุด</b></li>
+      <li>เมื่อคลิกตัวเลือก ระบบจะ<b>ส่งคำตอบและหยุดเวลาทันที</b> กลับไปแก้ไม่ได้</li>
       <li>ตอบโดยอาศัย<b>ข้อมูลในข้อความเท่านั้น</b> ไม่ใช้ความรู้เดิม</li>
       <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างอื่นระหว่างทำ</li>
+      <li>เมื่อจบแต่ละชุดจะมีเวลาพัก <b>30 วินาที</b> ซึ่งไม่นับรวมในเวลาตอบ</li>
     </ol>
     <p class="muted">กรุณาใช้โหมดเต็มจอ เพื่อให้เห็นบทความครบโดยไม่ต้องเลื่อนหน้าจอ</p>
     <div class="actions">
@@ -235,7 +300,7 @@ function nextStep() {
     return finishRun();
   }
   const t = list[run.idx];
-  if (run.phase === 'main' && t.trialInBlock === 1) return renderBlockIntro(t);
+  if (run.phase === 'main' && t.trialInBlock === 1) return t.block === 1 ? renderBlockIntro(t) : renderRest(t);
   return renderReady();
 }
 
@@ -244,7 +309,7 @@ function renderPracticeDone() {
   <section class="card narrow center">
     <h2>จบข้อฝึกหัด</h2>
     <p class="lead">ต่อไปจะเป็นการทดลองจริง มีทั้งหมด ${run.plan.order.length} ชุด รวม ${run.plan.trials.length} ข้อ<br>
-    ระบบจะไม่แสดงว่าตอบถูกหรือผิดระหว่างทำ</p>
+    ระหว่างทำจะไม่แสดงว่าตอบถูกหรือผิด ผลจะสรุปเมื่อจบแต่ละชุด</p>
     <div class="actions center"><button class="btn primary" data-action="next">เริ่มการทดลองจริง</button></div>
   </section>`);
 }
@@ -254,9 +319,63 @@ function renderBlockIntro(t) {
   setScreen(`
   <section class="card narrow center">
     <p class="eyebrow">ชุดที่ ${t.block} จาก ${total}</p>
-    <h2>${t.block === 1 ? 'พร้อมเริ่มชุดแรก' : 'พักสายตาได้สักครู่'}</h2>
+    <h2>พร้อมเริ่มชุดแรก</h2>
     <p class="lead">ชุดนี้มี ${t.blockSize} ข้อ แต่ละข้อใช้บทความใหม่ที่ไม่เกี่ยวกับข้ออื่น</p>
     <div class="actions center"><button class="btn primary" data-action="ready">ไปต่อ</button></div>
+  </section>`);
+}
+
+/* สรุปผลของชุดที่เพิ่งจบ + พัก 30 วินาที */
+function renderRest(next) {
+  const level = run.plan.order[next.block - 2];
+  const st = sectionStats(sectionTrials(run.session, level));
+  setScreen(`
+  <section class="card narrow center">
+    <p class="eyebrow">จบชุดที่ ${next.block - 1} จาก ${run.plan.order.length} · ระดับ${DENSITY_LEVELS[level].label}</p>
+    <h2>สรุปผลของชุดนี้</h2>
+    <p class="ok">✓ บันทึกผลเรียบร้อยแล้ว</p>
+    <div class="stats wrap">
+      <div><span>${st.correct}/${st.n}</span><small>ตอบถูก</small></div>
+      <div><span>${st.wrong}</span><small>ตอบผิด</small></div>
+      <div><span>${fmtNum(st.accuracy, 0)}%</span><small>ความแม่นยำ</small></div>
+      <div><span>${fmtNum(st.total)}</span><small>เวลารวม (วินาที)</small></div>
+      <div><span>${fmtNum(st.mean)}</span><small>เวลาเฉลี่ยต่อข้อ (วินาที)</small></div>
+    </div>
+    ${timeNote(st)}
+    <p class="lead rest" id="rest-text" role="timer"></p>
+    <div class="actions center"><button class="btn primary" id="rest-btn" data-action="end-rest" disabled>เริ่มชุดที่ ${next.block}</button></div>
+  </section>`);
+
+  run.rest = { afterBlock: next.block - 1, startedAt: new Date().toISOString(), t0: performance.now() };
+  const tick = () => {
+    const left = Math.ceil((REST_MS - (performance.now() - run.rest.t0)) / 1000);
+    document.getElementById('rest-text').textContent = left > 0 ? `พักสายตา เหลืออีก ${left} วินาที` : 'ครบเวลาพักแล้ว กดปุ่มเมื่อพร้อม';
+    if (left <= 0) { document.getElementById('rest-btn').disabled = false; clearInterval(run.restTimer); }
+  };
+  run.restTimer = setInterval(tick, 200);
+  tick();
+}
+
+function endRest() {
+  const { t0, ...rest } = run.rest;
+  clearInterval(run.restTimer);
+  run.session.rests.push({ ...rest, durationMs: Math.round(performance.now() - t0) });
+  run.rest = null;
+  persistThen(renderReady);
+}
+
+const timeNote = (st) => (st.nTime < st.n
+  ? `<p class="muted small">เวลาคำนวณจาก ${st.nTime} ข้อที่ข้อมูลเวลาสมบูรณ์ จากทั้งหมด ${st.n} ข้อ</p>` : '');
+
+function renderSaveError(err) {
+  setScreen(`
+  <section class="card narrow center">
+    <h2 class="bad">บันทึกผลไม่สำเร็จ</h2>
+    <p class="lead">กรุณาแจ้งผู้วิจัย และอย่าปิดหน้านี้<br><span class="muted small">${esc(err.message)}</span></p>
+    <div class="actions center">
+      <button class="btn primary" data-action="retry-save">ลองบันทึกอีกครั้ง</button>
+      <button class="btn" data-action="save-file">ดาวน์โหลดผลของคนนี้ (JSON)</button>
+    </div>
   </section>`);
 }
 
@@ -297,13 +416,16 @@ function renderTrial() {
 
   run.answered = false;
   run.hidden = false;
+  run.scriptError = false;
   const box = document.getElementById('passage');
   // บทความแสดงครบทั้งในกรอบและในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
   run.fullyVisible = box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().bottom <= window.innerHeight
     && box.getBoundingClientRect().right <= window.innerWidth;
   startTrialGuards();
   // เริ่มจับเวลาหลังจากเบราว์เซอร์วาดข้อความขึ้นจอแล้ว
+  const current = run;
   requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (run !== current || run.answered) return;
     run.t0 = performance.now();
     if (run.settings.showTimer) {
       const el = document.getElementById('timer');
@@ -315,7 +437,7 @@ function renderTrial() {
 function handleAnswer(i) {
   if (run.answered || run.t0 == null) return;
   run.answered = true;
-  const rt = performance.now() - run.t0;
+  const rt = Math.round(performance.now() - run.t0);
   run.t0 = null;
   clearInterval(run.timerId);
   stopTrialGuards();
@@ -329,6 +451,7 @@ function handleAnswer(i) {
     return renderPracticeFeedback(isCorrect, t, rt);
   }
 
+  const reason = run.scriptError ? 'script_error' : run.hidden ? 'left_page' : validTime(rt) ? '' : 'invalid_time';
   const s = run.session;
   s.trials.push({
     trialOverall: run.idx + 1,
@@ -346,7 +469,9 @@ function handleAnswer(i) {
     correctLabel: OPTION_LABELS[item.correctIndex],
     correctAnswer: item.options[item.correctIndex],
     isCorrect,
-    rtMs: Math.round(rt),
+    rtMs: validTime(rt) ? rt : null, // ไม่ใช้ศูนย์แทนข้อมูลที่หายไป
+    status: reason ? 'error' : 'complete',
+    statusReason: reason,
     choseLure: i === item.lureIndex, // เลือกตัวลวงที่ปรากฏในบทความ
     sentenceCount: DENSITY_LEVELS[t.level].sentences,
     charCount: t.charCount,
@@ -356,9 +481,8 @@ function handleAnswer(i) {
     leftPage: run.hidden,
     timestamp: new Date().toISOString(),
   });
-  upsertSession(s); // บันทึกทันทีทุกข้อ กันข้อมูลหายถ้าปิดหน้าต่าง
-  run.idx += 1;
-  nextStep();
+  // บันทึกทันทีทุกข้อก่อนไปข้อถัดไป กันข้อมูลหายถ้าปิดหน้าต่าง
+  persistThen(() => { run.idx += 1; nextStep(); });
 }
 
 function renderPracticeFeedback(ok, t, rt) {
@@ -375,17 +499,25 @@ function finishRun() {
   const s = run.session;
   s.completed = true;
   s.finishedAt = new Date().toISOString();
-  upsertSession(s);
+  persistThen(renderFinal);
+}
+
+function renderFinal() {
+  const s = run.session;
   exitFullscreen();
-  const correct = s.trials.filter((t) => t.isCorrect).length;
+  const stats = LEVEL_KEYS.map((lv) => ({ lv, ...sectionStats(sectionTrials(s, lv)) }));
+  const nTime = stats.reduce((a, x) => a + x.nTime, 0);
   setScreen(`
-  <section class="card narrow center">
+  <section class="card mid center">
     <h1>ขอบคุณที่เข้าร่วมการทดลอง</h1>
-    <p class="lead">บันทึกผลเรียบร้อยแล้ว</p>
-    <div class="stats">
-      <div><span>${correct}/${s.trials.length}</span><small>ตอบถูก</small></div>
-      <div><span>${fmtSec(mean(s.trials.map((t) => t.rtMs)))}</span><small>วินาทีต่อข้อ (เฉลี่ย)</small></div>
-    </div>
+    <p class="lead ok">✓ บันทึกผลเรียบร้อยแล้ว</p>
+    <div class="table-wrap"><table class="num">
+      <thead><tr><th>ระดับความหนาแน่น</th><th>ตอบถูก</th><th>ตอบผิด</th><th>ความแม่นยำ</th><th>เวลารวม (วินาที)</th><th>เวลาเฉลี่ยต่อข้อ (วินาที)</th></tr></thead>
+      <tbody>${stats.map((x) => `<tr><td><b>${DENSITY_LEVELS[x.lv].label}</b></td><td>${x.correct}/${x.n}</td><td>${x.wrong}</td>
+        <td>${fmtNum(x.accuracy, 0)}%</td><td>${fmtNum(x.total)}</td><td>${fmtNum(x.mean)}</td></tr>`).join('')}</tbody>
+    </table></div>
+    ${timeNote({ nTime, n: s.trials.length })}
+    <p class="muted small">เวลาข้างบนไม่รวมเวลาพักและเวลาอ่านคำถามก่อนกด “เริ่มค้นหา”</p>
     <div class="actions center">
       <button class="btn primary" data-action="home">กลับหน้าแรก (ผู้เข้าร่วมคนถัดไป)</button>
     </div>
@@ -398,8 +530,17 @@ function onKeydown(e) {
   const k = e.key.toLowerCase();
   if (((e.ctrlKey || e.metaKey) && (k === 'f' || k === 'g')) || k === 'f3') e.preventDefault();
 }
-function onVisibility() { if (document.hidden && run) run.hidden = true; }
-function onBlur() { if (run) run.hidden = true; }
+function logEvent(type, detail = '') {
+  if (!run || run.phase !== 'main' || run.session.completed) return;
+  run.session.events.push({ type, detail, trial: run.idx + 1, at: new Date().toISOString() });
+}
+function markLeft() {
+  if (!run || run.hidden) return;
+  run.hidden = true;
+  logEvent('left_page');
+}
+function onVisibility() { if (document.hidden) markLeft(); }
+function onBlur() { markLeft(); }
 function startTrialGuards() {
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('visibilitychange', onVisibility);
@@ -413,232 +554,48 @@ function stopTrialGuards() {
 function enterFullscreen() { document.documentElement.requestFullscreen?.().catch(() => {}); }
 function exitFullscreen() { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); }
 
-/* ---------------- หน้าผู้วิจัย ---------------- */
-function levelStats(trials) {
-  const rts = trials.map((t) => t.rtMs);
-  const rtsCorrect = trials.filter((t) => t.isCorrect).map((t) => t.rtMs);
-  return {
-    n: trials.length,
-    acc: trials.length ? (100 * rtsCorrect.length) / trials.length : NaN,
-    meanAll: mean(rts) / 1000,
-    meanCorrect: mean(rtsCorrect) / 1000,
-    sdCorrect: sd(rtsCorrect) / 1000,
-    medianCorrect: median(rtsCorrect) / 1000,
-  };
-}
-
-function renderAdmin() {
-  stopTrialGuards();
-  const db = loadDB();
-  const done = db.sessions.filter((s) => s.completed);
-  const allTrials = done.flatMap((s) => s.trials);
-  const rows = LEVEL_KEYS.map((lv) => ({ lv, ...levelStats(allTrials.filter((t) => t.level === lv)) }));
-  const legacy = LEGACY_DB_KEYS.some((k) => localStorage.getItem(k) !== null);
-  const maxRt = Math.max(...rows.map((r) => r.meanCorrect).filter(Number.isFinite), 0.001);
-
-  setScreen(`
-  <section class="card wide">
-    <div class="admin-head">
-      <h1>ผลการทดลอง</h1>
-      <button class="btn ghost" data-action="home">← กลับหน้าแรก</button>
-    </div>
-    <p class="muted">ผู้เข้าร่วมที่ทำครบ ${done.length} คน · ทำไม่ครบ ${db.sessions.length - done.length} คน
-    (สรุปด้านล่างคำนวณจากผู้ที่ทำครบเท่านั้น)</p>
-
-    <h2>สรุปตามระดับความหนาแน่น</h2>
-    <div class="table-wrap">
-    <table>
-      <thead><tr>
-        <th>ระดับ</th><th>จำนวนข้อ</th><th>ความแม่นยำ (%)</th>
-        <th>เวลาเฉลี่ย ทุกข้อ (วินาที)</th><th>เวลาเฉลี่ย ข้อที่ถูก (วินาที)</th><th>SD (ข้อที่ถูก)</th><th>มัธยฐาน (ข้อที่ถูก)</th>
-        <th class="barcol">เวลาเฉลี่ยข้อที่ถูก</th>
-      </tr></thead>
-      <tbody>${rows.map((r) => `
-        <tr>
-          <td><b>${DENSITY_LEVELS[r.lv].label}</b></td>
-          <td>${r.n}</td>
-          <td>${fmtNum(r.acc, 1)}</td>
-          <td>${fmtNum(r.meanAll)}</td>
-          <td>${fmtNum(r.meanCorrect)}</td>
-          <td>${fmtNum(r.sdCorrect)}</td>
-          <td>${fmtNum(r.medianCorrect)}</td>
-          <td class="barcol"><div class="bar"><i style="width:${Number.isFinite(r.meanCorrect) ? (100 * r.meanCorrect) / maxRt : 0}%"></i></div></td>
-        </tr>`).join('')}
-      </tbody>
-    </table>
-    </div>
-
-    <h2>ส่งออก / นำเข้าข้อมูล</h2>
-    <div class="actions wrap">
-      <button class="btn primary" data-action="csv-trials">ดาวน์โหลด CSV รายข้อ</button>
-      <button class="btn" data-action="csv-summary">ดาวน์โหลด CSV สรุปรายคน</button>
-      <button class="btn" data-action="json-export">สำรองข้อมูล (JSON)</button>
-      <label class="btn">นำเข้า JSON (รวมจากเครื่องอื่น)<input type="file" accept=".json,application/json" id="import-file" hidden></label>
-      ${legacy ? '<button class="btn danger" data-action="legacy-clear">ลบผลชุดเดิม</button>' : ''}
-      <button class="btn danger" data-action="clear">ลบข้อมูลทั้งหมด</button>
-    </div>
-    <p class="muted small">ข้อมูลเก็บอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ควรดาวน์โหลดสำรองเป็นระยะ
-    หากทดลองหลายเครื่อง ให้ส่งออก JSON จากแต่ละเครื่องแล้วนำเข้ารวมที่เครื่องเดียว</p>
-
-    <h2>รายชื่อผู้เข้าร่วม</h2>
-    <div class="table-wrap">
-    <table>
-      <thead><tr>
-        <th>เลขที่</th><th>ชื่อจริง</th><th>อายุ</th><th>เพศ</th><th>วันที่</th><th>ลำดับระดับ (ชุด)</th>
-        <th>ถูก</th><th>เวลาเฉลี่ย (วิ)</th><th>สถานะ</th><th></th>
-      </tr></thead>
-      <tbody>${db.sessions.length ? db.sessions.slice().sort((a, b) => a.participantNo - b.participantNo).map((s) => `
-        <tr>
-          <td>${esc(s.participantNo)}</td>
-          <td>${esc(s.name)}</td>
-          <td>${esc(s.age ?? '–')}</td>
-          <td>${esc(s.gender || '–')}</td>
-          <td>${fmtDate(s.startedAt)}</td>
-          <td>${s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ')}</td>
-          <td>${s.trials.filter((t) => t.isCorrect).length}/${s.trials.length}</td>
-          <td>${fmtNum(mean(s.trials.map((t) => t.rtMs)) / 1000)}</td>
-          <td>${s.completed ? '<span class="tag ok">ครบ</span>' : '<span class="tag warn">ไม่ครบ</span>'}${s.trials.some((t) => t.leftPage) ? ' <span class="tag warn" title="มีการสลับหน้าต่างระหว่างทำข้อ">ออกนอกหน้า</span>' : ''}${s.trials.some((t) => !t.fullyVisible) ? ' <span class="tag warn" title="มีข้อที่บทความแสดงไม่ครบโดยไม่ต้องเลื่อน">จอเล็กเกินไป</span>' : ''}</td>
-          <td><button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button></td>
-        </tr>`).join('') : '<tr><td colspan="10" class="muted center">ยังไม่มีข้อมูล</td></tr>'}
-      </tbody>
-    </table>
-    </div>
-  </section>`);
-
-  document.getElementById('import-file').addEventListener('change', importJSON);
-}
-
-/* ---------------- ส่งออกไฟล์ ---------------- */
-function download(filename, content, type) {
-  const blob = new Blob([content], { type });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
-}
-function toCSV(rows) {
-  const cell = (v) => {
-    const s = v == null ? '' : String(v);
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return `\uFEFF${rows.map((r) => r.map(cell).join(',')).join('\r\n')}`; // BOM ให้ Excel อ่านภาษาไทยได้
-}
-const stamp = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/* ---------------- จัดการคลิก ---------------- */
+const flowActions = {
+  begin: () => { enterFullscreen(); run.phase = run.plan.practice.length ? 'practice' : 'main'; run.idx = 0; nextStep(); },
+  next: () => nextStep(),
+  ready: () => renderReady(),
+  go: () => renderTrial(),
+  answer: (el) => handleAnswer(Number(el.dataset.i)),
+  advance: () => { run.idx += 1; nextStep(); },
+  'end-rest': () => endRest(),
+};
+const pageActions = {
+  home: () => { exitFullscreen(); renderStart(); },
+  fullscreen: () => enterFullscreen(),
+  'retry-save': () => persistThen(run.retry),
+  'save-file': () => download(`density_${participantCode(run.session.participantNo)}.json`, JSON.stringify({ sessions: [run.session] }, null, 2), 'application/json'),
 };
 
-function exportTrialsCSV() {
-  const db = loadDB();
-  const header = ['participant_no', 'name', 'age', 'gender', 'session_id', 'completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled',
-    'trial', 'block', 'trial_in_block', 'density', 'density_th', 'topic_set', 'item_id', 'item_no', 'item_type', 'question',
-    'chosen_label', 'chosen', 'correct_label', 'correct_answer', 'is_correct', 'chose_lure', 'rt_ms', 'rt_sec',
-    'sentences_on_screen', 'chars_on_screen', 'answer_sentence', 'lure_sentence', 'left_page', 'fully_visible',
-    'screen_width', 'screen_height', 'timestamp'];
-  const rows = [header];
-  db.sessions.forEach((s) => s.trials.forEach((t) => rows.push([
-    s.participantNo, s.name, s.age, s.gender, s.sessionId, s.completed ? 1 : 0, s.order.join('>'), s.counterbalance, s.rotation, s.shuffleQuestions ? 1 : 0,
-    t.trialOverall, t.block, t.trialInBlock, t.level, t.levelLabel, t.topicSet, t.itemId, t.itemNo, t.itemType, t.question,
-    t.chosenLabel, t.chosen, t.correctLabel, t.correctAnswer, t.isCorrect ? 1 : 0, t.choseLure ? 1 : 0, t.rtMs, fmtSec(t.rtMs),
-    t.sentenceCount, t.charCount, t.answerSentence, t.lureSentence, t.leftPage ? 1 : 0, t.fullyVisible ? 1 : 0,
-    s.screen.width, s.screen.height, t.timestamp,
-  ])));
-  download(`density_trials_${stamp()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
-}
-
-function exportSummaryCSV() {
-  const db = loadDB();
-  const header = ['participant_no', 'name', 'age', 'gender', 'completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled'];
-  LEVEL_KEYS.forEach((lv) => header.push(`set_${lv}`, `item_order_${lv}`));
-  LEVEL_KEYS.forEach((lv) => header.push(`acc_${lv}_pct`, `rt_${lv}_all_sec`, `rt_${lv}_correct_sec`));
-  const rows = [header];
-  db.sessions.forEach((s) => {
-    const r = [s.participantNo, s.name, s.age, s.gender, s.completed ? 1 : 0, s.order.join('>'), s.counterbalance, s.rotation, s.shuffleQuestions ? 1 : 0];
-    LEVEL_KEYS.forEach((lv) => r.push(s.setMap[lv], s.itemOrder[lv].join('>')));
-    LEVEL_KEYS.forEach((lv) => {
-      const st = levelStats(s.trials.filter((t) => t.level === lv));
-      r.push(fmtNum(st.acc, 1), fmtNum(st.meanAll, 3), fmtNum(st.meanCorrect, 3));
-    });
-    rows.push(r.map((v) => (v === '–' ? '' : v)));
-  });
-  download(`density_summary_${stamp()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
-}
-
-function exportJSON() {
-  download(`density_backup_${stamp()}.json`, JSON.stringify(loadDB(), null, 2), 'application/json');
-}
-
-function importJSON(e) {
-  const file = e.target.files[0];
-  if (!file) return;
-  const reader = new FileReader();
-  reader.onload = () => {
-    try {
-      const incoming = JSON.parse(reader.result);
-      if (!Array.isArray(incoming.sessions)) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
-      if (incoming.sessions.some((s) => s.stimulusSet !== STIMULUS_SET)) throw new Error('ไฟล์นี้มีผลจากเนื้อหาคนละชุด จึงรวมกับผลชุดนี้ไม่ได้');
-      const db = loadDB();
-      let added = 0; let updated = 0;
-      incoming.sessions.forEach((s) => {
-        const i = db.sessions.findIndex((x) => x.sessionId === s.sessionId);
-        if (i >= 0) { db.sessions[i] = s; updated++; } else { db.sessions.push(s); added++; }
-      });
-      saveDB(db);
-      alert(`นำเข้าสำเร็จ: เพิ่มใหม่ ${added} คน, อัปเดต ${updated} คน`);
-      renderAdmin();
-    } catch (err) {
-      alert(`นำเข้าไม่สำเร็จ: ${err.message}`);
-    }
-  };
-  reader.readAsText(file);
-}
-
-/* ---------------- จัดการคลิก ---------------- */
 app.addEventListener('click', (e) => {
   const el = e.target.closest('[data-action]');
   if (!el) return;
-  const action = el.dataset.action;
-  switch (action) {
-    case 'admin': return renderAdmin();
-    case 'home': exitFullscreen(); return renderStart();
-    case 'fullscreen': return enterFullscreen();
-    case 'begin': enterFullscreen(); run.phase = run.plan.practice.length ? 'practice' : 'main'; run.idx = 0; return nextStep();
-    case 'next': return nextStep();
-    case 'ready': return renderReady();
-    case 'go': return renderTrial();
-    case 'answer': return handleAnswer(Number(el.dataset.i));
-    case 'advance': run.idx += 1; return nextStep();
-    case 'csv-trials': return exportTrialsCSV();
-    case 'csv-summary': return exportSummaryCSV();
-    case 'json-export': return exportJSON();
-    case 'legacy-clear':
-      if (confirm('ลบผลจากเนื้อหาชุดก่อนหน้าทั้งหมดในเครื่องนี้? ลบแล้วกู้คืนไม่ได้ ผลของชุดปัจจุบันจะไม่ถูกลบ')) {
-        LEGACY_DB_KEYS.forEach((k) => localStorage.removeItem(k)); renderAdmin();
-      }
-      return undefined;
-    case 'delete': {
-      const db = loadDB();
-      const s = db.sessions.find((x) => x.sessionId === el.dataset.id);
-      if (s && confirm(`ลบผลของ "${s.name}" (เลขที่ ${s.participantNo}) ?`)) {
-        db.sessions = db.sessions.filter((x) => x.sessionId !== el.dataset.id);
-        saveDB(db); renderAdmin();
-      }
-      return undefined;
-    }
-    case 'clear':
-      if (confirm('ลบข้อมูลผลการทดลองทั้งหมดในเครื่องนี้? (แนะนำให้สำรอง JSON ก่อน)') && confirm('ยืนยันอีกครั้ง: ข้อมูลจะหายถาวร')) {
-        saveDB({ sessions: [] }); renderAdmin();
-      }
-      return undefined;
-    default: return undefined;
+  const { action } = el.dataset;
+  if (flowActions[action]) {
+    if (run && performance.now() - screenAt >= CLICK_GUARD_MS) flowActions[action](el);
+    return;
   }
+  (pageActions[action] || adminActions[action])?.(el);
 });
 
-// เตือนก่อนปิดหน้าระหว่างทดลอง
+// เตือนก่อนปิดหน้าระหว่างทดลอง และบันทึกไว้ถ้าปิดจริง
+const midRun = () => run && !run.session.completed && run.session.trials.length > 0;
 window.addEventListener('beforeunload', (e) => {
-  if (run && !run.session.completed && run.session.trials.length) { e.preventDefault(); e.returnValue = ''; }
+  if (midRun()) { e.preventDefault(); e.returnValue = ''; }
+});
+window.addEventListener('pagehide', () => {
+  if (!midRun()) return;
+  logEvent('page_closed');
+  try { upsertSession(run.session); } catch { /* ปิดหน้าอยู่ ทำอะไรต่อไม่ได้ */ }
+});
+window.addEventListener('error', (e) => {
+  if (!run) return;
+  run.scriptError = true;
+  logEvent('script_error', e.message);
 });
 
 renderStart();
