@@ -78,7 +78,7 @@ label.check input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .btn.primary:hover { filter: brightness(1.07); }
-/* ปุ่มข้ามการพัก: สีค่อย ๆ เข้มขึ้นจนกดได้ */
+/* ปุ่มหน่วงเวลา: สีค่อย ๆ เข้มขึ้นจนกดได้ */
 .btn.charge { min-width: 170px; justify-content: center; font-variant-numeric: tabular-nums; animation: charge var(--charge) linear; }
 .btn.charge:disabled { opacity: 1; }
 @keyframes charge { from { background-color: #c5d1fa; border-color: #c5d1fa; } }
@@ -104,15 +104,16 @@ label.check input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
 
 .qbox {
   background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
-  padding: 16px 20px;
+  padding: 14px 20px; margin-bottom: 14px;
 }
-.qtext { font-size: 1.2rem; font-weight: 600; margin: 0 0 12px; }
+.qtext { font-size: 1.2rem; font-weight: 600; margin: 0; }
 .options { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .opt {
   font: inherit; font-size: 1.02rem; cursor: pointer; padding: 10px 12px; border-radius: 10px;
   border: 1.5px solid #cfd4dc; background: #fff; color: var(--ink);
 }
-.opt:hover { border-color: var(--accent); background: #f3f6ff; }
+/* เฉพาะเมาส์ กันสีค้างบนจอสัมผัสที่ทำให้ตัวเลือกหนึ่งดูเด่นกว่า */
+@media (hover: hover) { .opt:hover { border-color: var(--accent); background: #f3f6ff; } }
 
 .passage {
   width: 100%;
@@ -123,7 +124,7 @@ label.check input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 28px 32px;
-  font-size: 20px;
+  font-size: var(--passage-font, 20px);
   line-height: 1.9;
   /* กันการคัดลอก/ไฮไลต์ข้อความ */
   user-select: none;
@@ -155,12 +156,12 @@ td { font-variant-numeric: tabular-nums; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 20px; }
 .tabs button { font: inherit; background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 16px; cursor: pointer; color: var(--muted); }
 .tabs button[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--accent); }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px 24px; margin: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 12px 24px; margin: 0; }
 .facts dt { color: var(--muted); font-size: .88rem; }
 .facts dd { margin: 0; }
 
 /* ---------- กราฟ ---------- */
-.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px; }
 .chart { position: relative; margin: 0; }
 .chart svg { width: 100%; height: auto; display: block; font-family: inherit; }
 .chart .grid { stroke: var(--line); }
@@ -174,8 +175,35 @@ td { font-variant-numeric: tabular-nums; }
 .tip { position: absolute; transform: translate(-50%, -100%); background: var(--ink); color: #fff; font-size: .88rem; padding: 6px 10px; border-radius: 8px; pointer-events: none; white-space: nowrap; }
 .tip[hidden] { display: none; }
 
+/* ---------- หน้าทำข้อบนจอเล็ก (ค่าความสูงและตัวอักษรคำนวณใน fitLayout) ---------- */
+.compact #app:has(.trial) { padding: 8px; }
+.compact .trial { width: 100%; }
+.compact .trial-head { margin-bottom: 6px; }
+.compact .passage { padding: 10px 12px; line-height: 1.55; margin-bottom: 8px; }
+.compact .qbox { min-height: var(--qbox-h, 0); padding: 8px 12px; margin-bottom: 8px; display: flex; align-items: center; }
+.compact .qtext { font-size: 1rem; line-height: 1.4; }
+.compact .options { gap: 8px; min-height: var(--options-h, 0); align-content: start; }
+.compact .opt { font-size: 1rem; padding: 4px 6px; min-height: 44px; line-height: 1.3; touch-action: manipulation; }
+
+/* มือถือแนวนอนเตี้ยเกินกว่าจะแสดงบทความครบ */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+  body::after {
+    content: 'กรุณาหมุนโทรศัพท์เป็นแนวตั้ง'; position: fixed; inset: 0; z-index: 10;
+    display: grid; place-items: center; background: var(--bg); font-size: 1.3rem; font-weight: 600;
+  }
+}
+
 @media (max-width: 720px) {
-  .card { padding: 24px; }
+  #app { padding: 12px 10px 32px; }
+  h1 { font-size: 1.3rem; }
+  .question-big { font-size: 1.35rem; }
+  .card { padding: 22px 18px; }
+  .mid { padding: 22px 10px; }
+  .mid th, .mid td { white-space: normal; padding: 8px 4px; font-size: .8rem; text-align: center; line-height: 1.35; }
+  .stats { gap: 10px; }
+  .stats div { min-width: 0; flex: 1 1 130px; padding: 12px; }
+  .tabs { overflow-x: auto; }
+  .tabs button { white-space: nowrap; padding: 10px 12px; }
   .grid2 { grid-template-columns: 1fr; }
   .options { grid-template-columns: 1fr 1fr; }
 }

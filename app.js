@@ -11,7 +11,7 @@ const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
 const PLANNED_PARTICIPANTS = 36;
 const REST_MS = 30000; // เวลาพักระหว่างชุด ไม่รวมในเวลาตอบ
-const SKIP_REST_AFTER_MS = 3000; // กดข้ามการพักได้หลังจากนี้
+const BUTTON_DELAY_MS = 3000; // ปุ่มเริ่มข้อฝึกหัดและปุ่มข้ามการพักกดได้หลังจากนี้
 const CLICK_GUARD_MS = 300; // ไม่รับคลิกทันทีหลังเปลี่ยนหน้า กันดับเบิลคลิกข้ามหน้า
 const TOPIC_SETS = ['A', 'B', 'C'];
 const OPTION_LABELS = ['ก', 'ข', 'ค', 'ง'];
@@ -222,6 +222,12 @@ function renderStart() {
   });
 }
 
+// จอสัมผัสเป็นหลัก: ด้านสั้นของจอต่ำกว่า 600px = มือถือ นอกนั้น = แท็บเล็ต
+function deviceType() {
+  if (!window.matchMedia('(pointer: coarse)').matches) return 'computer';
+  return Math.min(window.screen.width, window.screen.height) < 600 ? 'phone' : 'tablet';
+}
+
 function startRun(participant, settings) {
   const plan = buildPlan(participant.participantNo, settings);
   const session = {
@@ -238,6 +244,7 @@ function startRun(participant, settings) {
     setMap: plan.setMap, // ชุดเรื่องที่ใช้ในแต่ละระดับ
     itemOrder: plan.itemOrder, // ลำดับข้อที่แสดงในแต่ละระดับ
     screen: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
+    device: deviceType(),
     trials: [],
     rests: [], // เวลาพักจริงระหว่างชุด แยกจากเวลาตอบ
     events: [], // การออกจากหน้าและข้อผิดพลาด
@@ -252,19 +259,29 @@ function renderInstructions() {
     <h2>คำชี้แจง</h2>
     <ol class="steps">
       <li>ในแต่ละข้อ ระบบจะแสดง <b>คำถาม</b> ให้อ่านก่อน</li>
-      <li>เมื่อพร้อมให้กดปุ่ม <b>“เริ่มค้นหา”</b> ข้อความจะปรากฏและ<b>เริ่มจับเวลาทันที</b></li>
-      <li>ค้นหาคำตอบจากข้อความบนหน้าจอ แล้วคลิกเลือกคำตอบที่ถูกต้อง <b>ให้เร็วและแม่นยำที่สุด</b></li>
-      <li>เมื่อคลิกตัวเลือก ระบบจะ<b>ส่งคำตอบและหยุดเวลาทันที</b> กลับไปแก้ไม่ได้</li>
+      <li>เมื่อพร้อมให้กดปุ่ม <b>“เริ่มค้นหา”</b> ข้อความจะปรากฏและ<b>เริ่มจับเวลาทันที</b> โดยคำถามอยู่ด้านบน และตัวเลือกอยู่ใต้ข้อความ</li>
+      <li>ค้นหาคำตอบจากข้อความบนหน้าจอ แล้วกดเลือกคำตอบที่ถูกต้อง <b>ให้เร็วและแม่นยำที่สุด</b></li>
+      <li>เมื่อกดตัวเลือก ระบบจะ<b>ส่งคำตอบและหยุดเวลาทันที</b> กลับไปแก้ไม่ได้</li>
       <li>ตอบโดยอาศัย<b>ข้อมูลในข้อความเท่านั้น</b> ไม่ใช้ความรู้เดิม</li>
-      <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างอื่นระหว่างทำ</li>
+      <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างหรือแอปอื่นระหว่างทำ</li>
       <li>เมื่อจบแต่ละชุดจะมีเวลาพัก <b>30 วินาที</b> ซึ่งไม่นับรวมในเวลาตอบ และกดข้ามได้ถ้าพร้อมก่อน</li>
     </ol>
-    <p class="muted">กรุณาใช้โหมดเต็มจอ เพื่อให้เห็นบทความครบโดยไม่ต้องเลื่อนหน้าจอ</p>
+    <p class="muted">${deviceType() === 'phone' ? 'กรุณาถือโทรศัพท์แนวตั้งตลอดการทดลอง และปิดการแจ้งเตือนชั่วคราว' : 'เมื่อกดเริ่ม ระบบจะเปิดเต็มจอให้ กรุณาอย่าออกจากโหมดเต็มจอจนกว่าจะจบ'}</p>
     <div class="actions">
-      <button class="btn ghost" data-action="fullscreen">เปิดโหมดเต็มจอ</button>
-      <button class="btn primary" data-action="begin">${run.plan.practice.length ? 'เริ่มข้อฝึกหัด' : 'เริ่มการทดลอง'}</button>
+      <button class="btn primary charge" id="begin-btn" data-action="begin" style="--charge: ${BUTTON_DELAY_MS}ms" disabled></button>
     </div>
   </section>`);
+  const btn = document.getElementById('begin-btn');
+  const label = run.plan.practice.length ? 'เริ่มข้อฝึกหัด' : 'เริ่มการทดลอง';
+  const t0 = performance.now();
+  const tick = () => {
+    const wait = Math.ceil((BUTTON_DELAY_MS - (performance.now() - t0)) / 1000);
+    btn.disabled = wait > 0;
+    btn.textContent = wait > 0 ? `${label} (${wait})` : label;
+    if (wait <= 0) clearInterval(timer);
+  };
+  const timer = setInterval(tick, 100);
+  tick();
 }
 
 function currentList() { return run.phase === 'practice' ? run.plan.practice : run.plan.trials; }
@@ -322,14 +339,14 @@ function renderRest(next) {
     </div>
     ${timeNote(st)}
     <p class="lead rest" id="rest-text" role="timer"></p>
-    <div class="actions center"><button class="btn primary charge" id="rest-btn" data-action="end-rest" style="--charge: ${SKIP_REST_AFTER_MS}ms" disabled></button></div>
+    <div class="actions center"><button class="btn primary charge" id="rest-btn" data-action="end-rest" style="--charge: ${BUTTON_DELAY_MS}ms" disabled></button></div>
   </section>`);
 
   run.rest = { afterBlock: next.block - 1, startedAt: new Date().toISOString(), t0: performance.now() };
   const tick = () => {
     const elapsed = performance.now() - run.rest.t0;
     const left = Math.ceil((REST_MS - elapsed) / 1000);
-    const wait = Math.ceil((SKIP_REST_AFTER_MS - elapsed) / 1000);
+    const wait = Math.ceil((BUTTON_DELAY_MS - elapsed) / 1000);
     const btn = document.getElementById('rest-btn');
     btn.disabled = wait > 0;
     btn.textContent = left <= 0 ? `เริ่มชุดที่ ${next.block}` : wait > 0 ? `ข้ามการพัก (${wait})` : 'ข้ามการพัก';
@@ -382,22 +399,64 @@ function renderReady() {
   </section>`);
 }
 
-function renderTrial() {
-  const t = currentList()[run.idx];
-  setScreen(`
+const trialHtml = (item, passage, label, timer) => `
   <section class="trial">
     <div class="trial-head">
-      <span class="pill">${progressLabel()}</span>
-      ${run.settings.showTimer ? '<span class="timer" id="timer">0.00 วินาที</span>' : ''}
+      <span class="pill">${label}</span>
+      ${timer ? '<span class="timer" id="timer">0.00 วินาที</span>' : ''}
     </div>
-    <article class="passage" id="passage"><p>${esc(t.passage)}</p></article>
-    <div class="qbox">
-      <p class="qtext">${esc(t.item.question)}</p>
-      <div class="options">
-        ${t.item.options.map((o, i) => `<button class="opt" data-action="answer" data-i="${i}">${OPTION_LABELS[i]}. ${esc(o)}</button>`).join('')}
-      </div>
+    <div class="qbox"><p class="qtext">${esc(item.question)}</p></div>
+    <article class="passage" id="passage"><p>${esc(passage)}</p></article>
+    <div class="options">
+      ${item.options.map((o, i) => `<button class="opt" data-action="answer" data-i="${i}">${OPTION_LABELS[i]}. ${esc(o)}</button>`).join('')}
     </div>
-  </section>`);
+  </section>`;
+
+/* จอเล็ก (มือถือ/แท็บเล็ต): หากรอบและขนาดตัวอักษรที่ใหญ่ที่สุดที่ทุกบทความแสดงครบ แล้วใช้ค่าเดียวกันทุกข้อทุกระดับ
+   จอกว้างตั้งแต่ COMPACT_BELOW ขึ้นไปใช้กรอบ 1000×380 ตัวอักษร 20px ตาม style.css */
+const COMPACT_BELOW = 1032;
+const FONT_MAX = 20;
+const FONT_MIN = 13;
+function fitLayout() {
+  const root = document.documentElement;
+  const compact = window.innerWidth < COMPACT_BELOW;
+  root.classList.toggle('compact', compact);
+  ['--passage-h', '--passage-font', '--qbox-h', '--options-h'].forEach((k) => root.style.removeProperty(k));
+  if (compact) {
+    app.innerHTML = trialHtml(TOPICS[0], '', progressLabel(), run.settings.showTimer);
+    const qbox = app.querySelector('.qbox');
+    const options = app.querySelector('.options');
+    const heightOf = (el) => Math.ceil(el.getBoundingClientRect().height);
+    const box = document.getElementById('passage');
+    const p = box.querySelector('p');
+    let qh = 0;
+    let oh = 0;
+    TOPICS.forEach((item) => {
+      app.querySelector('.qtext').textContent = item.question;
+      app.querySelectorAll('.opt').forEach((b, i) => { b.textContent = `${OPTION_LABELS[i]}. ${item.options[i]}`; });
+      qh = Math.max(qh, heightOf(qbox));
+      oh = Math.max(oh, heightOf(options));
+    });
+    // กันพื้นที่เท่ากันทุกข้อ บทความจึงเริ่มที่ตำแหน่งเดิมเสมอ
+    root.style.setProperty('--qbox-h', `${qh}px`);
+    root.style.setProperty('--options-h', `${oh}px`);
+    const used = box.getBoundingClientRect().top + window.scrollY + parseFloat(getComputedStyle(box).marginBottom) + oh + 8;
+    const height = Math.max(220, Math.floor(window.innerHeight - used));
+    root.style.setProperty('--passage-h', `${height}px`);
+    const longest = TOPICS.map((x) => x.passages.high);
+    const fits = () => longest.every((text) => { p.textContent = text; return box.scrollHeight <= box.clientHeight; });
+    let font = FONT_MAX;
+    root.style.setProperty('--passage-font', `${font}px`);
+    while (font > FONT_MIN && !fits()) { font -= 0.5; root.style.setProperty('--passage-font', `${font}px`); }
+  }
+  run.layout = { width: window.innerWidth, height: window.innerHeight };
+}
+
+function renderTrial() {
+  const t = currentList()[run.idx];
+  // คำนวณครั้งเดียวต่อคน คำนวณใหม่เฉพาะเมื่อความกว้างจอเปลี่ยนหรือจอเตี้ยลง
+  if (!run.layout || run.layout.width !== window.innerWidth || window.innerHeight < run.layout.height) fitLayout();
+  setScreen(trialHtml(t.item, t.passage, progressLabel(), run.settings.showTimer));
 
   run.answered = false;
   run.hidden = false;
@@ -406,6 +465,8 @@ function renderTrial() {
   // บทความ คำถาม และตัวเลือกแสดงครบในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
   const area = document.querySelector('.trial').getBoundingClientRect();
   run.fullyVisible = box.scrollHeight <= box.clientHeight && area.bottom <= window.innerHeight && area.right <= window.innerWidth;
+  const frame = box.getBoundingClientRect();
+  run.frame = { fontPx: parseFloat(getComputedStyle(box).fontSize), width: Math.round(frame.width), height: Math.round(frame.height) };
   startTrialGuards();
   // เริ่มจับเวลาหลังจากเบราว์เซอร์วาดข้อความขึ้นจอแล้ว
   const current = run;
@@ -463,6 +524,9 @@ function handleAnswer(i) {
     answerSentence: SENTENCE_POSITIONS[item.itemNo].answer[levelIndex],
     lureSentence: SENTENCE_POSITIONS[item.itemNo].lure[levelIndex],
     fullyVisible: run.fullyVisible,
+    fontPx: run.frame.fontPx,
+    frameWidth: run.frame.width,
+    frameHeight: run.frame.height,
     leftPage: run.hidden,
     timestamp: new Date().toISOString(),
   });
@@ -526,12 +590,16 @@ function markLeft() {
 }
 function onVisibility() { if (document.hidden) markLeft(); }
 function onBlur() { markLeft(); }
+const phoneLandscape = window.matchMedia('(pointer: coarse) and (orientation: landscape) and (max-height: 500px)');
+function onRotate() { if (phoneLandscape.matches) markLeft(); } // หมุนแนวนอน = มองไม่เห็นข้อ
 function startTrialGuards() {
+  phoneLandscape.addEventListener('change', onRotate);
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('blur', onBlur);
 }
 function stopTrialGuards() {
+  phoneLandscape.removeEventListener('change', onRotate);
   document.removeEventListener('keydown', onKeydown);
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('blur', onBlur);
@@ -552,7 +620,6 @@ const flowActions = {
 const pageActions = {
   home: () => { exitFullscreen(); renderStart(); },
   login: () => renderLogin(),
-  fullscreen: () => enterFullscreen(),
   'retry-save': () => persistThen(run.retry),
   'save-file': () => download(`density_${participantCode(run.session.participantNo)}.json`, JSON.stringify({ sessions: [run.session] }, null, 2), 'application/json'),
 };

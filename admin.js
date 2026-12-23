@@ -6,6 +6,7 @@
 // กันผู้เข้าร่วมเปิดดูหรือกดเปลี่ยนค่าได้ แต่กันคนที่เปิดดูโค้ดไม่ได้
 const RESEARCHER = { user: 'user888', pass: '1234' };
 const adminState = { loggedIn: false, analysisId: '', exportLevel: '' };
+const DEVICE_LABELS = { computer: 'คอมพิวเตอร์', tablet: 'แท็บเล็ต', phone: 'มือถือ' };
 const bySessionNo = (a, b) => a.participantNo - b.participantNo;
 const orderText = (s) => s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ');
 const allRows = (s) => s.order.flatMap((lv) => sectionTrials(s, lv));
@@ -165,7 +166,7 @@ function renderDetail(id) {
       <div><dt>อายุ / เพศ</dt><dd>${esc(s.age ?? '–')} / ${esc(s.gender || '–')}</dd></div>
       <div><dt>เริ่ม / จบ</dt><dd>${fmtDate(s.startedAt)} / ${fmtDate(s.finishedAt)}</dd></div>
       <div><dt>เวลาพักจริง (ไม่รวมในเวลาตอบ)</dt><dd>${rests.length ? rests.map((x) => `หลังชุดที่ ${esc(x.afterBlock)}: ${fmtSec(x.durationMs)} วินาที${x.skipped ? ' (กดข้าม)' : ''}`).join(', ') : '–'}</dd></div>
-      <div><dt>ขนาดหน้าจอตอนเริ่ม</dt><dd>${esc(s.screen.width)} × ${esc(s.screen.height)}</dd></div>
+      <div><dt>อุปกรณ์ / ขนาดหน้าจอตอนเริ่ม</dt><dd>${DEVICE_LABELS[s.device] ?? 'ไม่ทราบ'} / ${esc(s.screen.width)} × ${esc(s.screen.height)}</dd></div>
     </dl>
     <h2>สรุปรายชุด</h2>
     <div class="table-wrap"><table class="num">
@@ -299,6 +300,7 @@ function dataIssues(sessions) {
   const partial = sessions.filter((s) => !s.completed).map((s) => participantCode(s.participantNo));
   const random = sessions.filter((s) => s.counterbalance === 'random').length;
   const small = sessions.filter((s) => s.trials.some((t) => !t.fullyVisible)).map((s) => participantCode(s.participantNo));
+  const devices = [...new Set(sessions.map((s) => DEVICE_LABELS[s.device] ?? 'ไม่ทราบ'))];
   const missing = count((t) => t.status === 'missing'); const errors = count((t) => t.status === 'error');
   return [
     sessions.length < PLANNED_PARTICIPANTS && `มีผู้เข้าร่วม ${sessions.length} คน จากแผน ${PLANNED_PARTICIPANTS} คน`,
@@ -307,6 +309,7 @@ function dataIssues(sessions) {
     missing && `ข้อที่ขาดหาย ${missing} ข้อ`,
     errors && `ข้อที่มีข้อผิดพลาด ${errors} ข้อ (ไม่นำเวลามาคิด)`,
     small.length && `บทความหรือตัวเลือกแสดงไม่ครบจอ: ${small.join(', ')}`,
+    devices.length > 1 && `ใช้อุปกรณ์หลายแบบ (${devices.join(', ')}) เวลาจากต่างอุปกรณ์อาจเทียบกันโดยตรงไม่ได้`,
     random && `ใช้ลำดับแบบสุ่ม ${random} คน จึงไม่เป็นไปตามแผน Counterbalancing`,
   ].filter(Boolean);
 }
@@ -369,20 +372,20 @@ function saveCSV(name, header, makeRows) {
 }
 const exportLevels = (s) => s.order.filter((lv) => !adminState.exportLevel || lv === adminState.exportLevel);
 const levelSuffix = () => (adminState.exportLevel ? `_${adminState.exportLevel}` : '');
-const DESIGN_COLS = ['participant_id', 'participant_completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled'];
-const designCells = (s) => [participantCode(s.participantNo), bit(s.completed), s.order.join('>'), s.counterbalance, s.rotation, bit(s.shuffleQuestions)];
+const DESIGN_COLS = ['participant_id', 'participant_completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled', 'device'];
+const designCells = (s) => [participantCode(s.participantNo), bit(s.completed), s.order.join('>'), s.counterbalance, s.rotation, bit(s.shuffleQuestions), s.device];
 
 function exportTrialsCSV() {
   saveCSV(`trials${levelSuffix()}`, [...DESIGN_COLS, 'age', 'gender',
     'trial', 'block', 'trial_in_block', 'density', 'density_th', 'topic_set', 'item_id', 'item_no', 'item_type', 'question',
     'chosen_label', 'chosen', 'correct_label', 'correct_answer', 'is_correct', 'chose_lure', 'rt_sec', 'data_status', 'status_reason',
     'sentences_on_screen', 'chars_on_screen', 'answer_sentence', 'lure_sentence', 'left_page', 'fully_visible',
-    'screen_width', 'screen_height', 'timestamp'],
+    'font_px', 'frame_width', 'frame_height', 'screen_width', 'screen_height', 'timestamp'],
   (s) => exportLevels(s).flatMap((lv) => sectionTrials(s, lv)).map((t) => [...designCells(s), s.age, s.gender,
     t.trialOverall, t.block, t.trialInBlock, t.level, t.levelLabel, t.topicSet, t.itemId, t.itemNo, t.itemType, t.question,
     t.chosenLabel, t.chosen, t.correctLabel, t.correctAnswer, bit(t.isCorrect), bit(t.choseLure), validTime(t.rtMs) ? num(t.rtMs / 1000) : '', t.status, t.statusReason,
     t.sentenceCount, t.charCount, t.answerSentence, t.lureSentence, bit(t.leftPage), bit(t.fullyVisible),
-    s.screen.width, s.screen.height, t.timestamp]));
+    t.fontPx, t.frameWidth, t.frameHeight, s.screen.width, s.screen.height, t.timestamp]));
 }
 
 const STAT_COLS = ['n_correct', 'n_wrong', 'n_missing', 'accuracy_pct', 'total_time_sec', 'mean_time_sec', 'sd_time_sec', 'mean_time_correct_sec', 'mean_time_wrong_sec', 'n_time_complete'];
