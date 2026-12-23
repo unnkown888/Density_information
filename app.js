@@ -3,9 +3,13 @@
  * ข้อมูลทั้งหมดเก็บใน localStorage ของเบราว์เซอร์เครื่องที่ใช้ทดลอง
  * ===================================================================== */
 
-const DB_KEY = 'density_experiment_db_v1';
+const DB_KEY = 'density_experiment_db_v3';
+// ผลจากเนื้อหาชุดก่อน ๆ (v1 = 9 ข้อ, v2 = 30 ข้อแบบไม่หมุนชุด) ไม่ใช้แล้ว ลบได้จากหน้าผู้วิจัย
+const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
+const TOPIC_SETS = ['A', 'B', 'C'];
+const OPTION_LABELS = ['ก', 'ข', 'ค', 'ง'];
 const PERMS = [
   ['low', 'medium', 'high'], ['low', 'high', 'medium'],
   ['medium', 'low', 'high'], ['medium', 'high', 'low'],
@@ -13,9 +17,9 @@ const PERMS = [
 ];
 
 const DEFAULT_SETTINGS = {
-  counterbalance: 'balanced', // 'balanced' = ใช้ลำดับผู้เข้าร่วม | 'random'
   showTimer: false,
   practice: true,
+  counterbalance: 'balanced', // 'balanced' = ตามเลขที่ | 'random' = สุ่ม
   shuffleQuestions: true,
 };
 
@@ -26,29 +30,14 @@ let run = null; // สถานะของการทดลองที่ก�
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function hashString(str) {
-  let h = 2166136261;
-  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-  return h >>> 0;
-}
-function seededRandom(seed) { // mulberry32
-  let a = seed;
-  return () => {
-    a |= 0; a = (a + 0x6D2B79F5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-function shuffle(arr, rand = Math.random) {
+function shuffle(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
+    const j = Math.floor(Math.random() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;
 }
-const randInt = (n) => Math.floor(Math.random() * n);
 const fmtSec = (ms) => (ms / 1000).toFixed(2);
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
 function sd(xs) {
@@ -81,57 +70,31 @@ function loadSettings() {
 }
 function saveSettings(s) { localStorage.setItem(SETTINGS_KEY, JSON.stringify(s)); }
 
-/* ---------------- สร้างสิ่งเร้า ---------------- */
-function buildPassage(topic, levelKey) {
-  const cfg = DENSITY_LEVELS[levelKey];
-  const keys = topic.questions.map((q) => ({ text: q.sentence, qid: q.id }));
-  const fillers = topic.fillers.slice(0, cfg.fillers).map((t) => ({ text: t, qid: null }));
-  // สุ่มแบบกำหนด seed: ผู้เข้าร่วมทุกคนเห็นเลย์เอาต์เดียวกันสำหรับ หัวเรื่อง+ระดับ เดียวกัน
-  const sentences = shuffle([...keys, ...fillers], seededRandom(hashString(`${topic.id}|${levelKey}`)));
-  const keyPos = {};
-  sentences.forEach((s, i) => { if (s.qid) keyPos[s.qid] = i + 1; });
-  const paragraphs = [];
-  for (let i = 0; i < sentences.length; i += cfg.perParagraph) {
-    paragraphs.push(sentences.slice(i, i + cfg.perParagraph).map((s) => s.text).join(' '));
-  }
-  const charCount = sentences.reduce((n, s) => n + s.text.replace(/\s/g, '').length, 0);
-  return { title: topic.title, paragraphs, sentenceCount: sentences.length, charCount, keyPos, cfg };
-}
-
-function makeTrial(topic, levelKey, q, passage, extra = {}) {
-  const options = shuffle([q.correct, ...q.distractors]);
-  return {
-    topicId: topic.id, level: levelKey, question: q, options, passage,
-    keyPosition: passage.keyPos[q.id] ?? null, ...extra,
-  };
+/* ---------------- สร้างแผนการทดลอง ---------------- */
+function makeTrial(item, passage, extra = {}) {
+  return { item, passage, charCount: passage.replace(/\s/g, '').length, ...extra };
 }
 
 function buildPlan(participantNo, settings) {
-  let rotation; let order;
-  if (settings.counterbalance === 'balanced') {
-    const n = Math.max(0, participantNo - 1);
-    rotation = n % 3;
-    order = PERMS[Math.floor(n / 3) % PERMS.length];
-  } else {
-    rotation = randInt(3);
-    order = PERMS[randInt(PERMS.length)];
-  }
-  const topicMap = {};
-  LEVEL_KEYS.forEach((lv, li) => { topicMap[lv] = TOPICS[(li + rotation) % TOPICS.length].id; });
+  // ตามตารางที่ 3.2: ลำดับที่ = ((เลขที่ − 1) หาร 6 เหลือเศษ) + 1
+  const order = settings.counterbalance === 'random'
+    ? PERMS[Math.floor(Math.random() * PERMS.length)]
+    : PERMS[(participantNo - 1) % PERMS.length];
+  // ตามตารางที่ 3.3 (จัตุรัสละติน): เลขที่ 1–6 = A B C, 7–12 = B C A, 13–18 = C A B แล้ววนซ้ำ
+  const rotation = Math.floor((participantNo - 1) / PERMS.length) % TOPIC_SETS.length;
+  const setMap = {};
+  LEVEL_KEYS.forEach((lv, i) => { setMap[lv] = TOPIC_SETS[(i + rotation) % TOPIC_SETS.length]; });
 
+  const itemOrder = {};
   const trials = [];
   order.forEach((lv, bi) => {
-    const topic = TOPICS.find((t) => t.id === topicMap[lv]);
-    const passage = buildPassage(topic, lv);
-    const qs = settings.shuffleQuestions ? shuffle(topic.questions) : topic.questions.slice();
-    qs.forEach((q, qi) => trials.push(makeTrial(topic, lv, q, passage, { block: bi + 1, trialInBlock: qi + 1 })));
+    const setItems = TOPICS.filter((x) => x.set === setMap[lv]);
+    const items = settings.shuffleQuestions ? shuffle(setItems) : setItems;
+    itemOrder[lv] = items.map((x) => x.itemNo);
+    items.forEach((item, qi) => trials.push(makeTrial(item, item.passages[lv], { level: lv, block: bi + 1, trialInBlock: qi + 1, blockSize: items.length })));
   });
-
-  const practice = settings.practice
-    ? PRACTICE.questions.map((q) => makeTrial(PRACTICE, PRACTICE.level, q, buildPassage(PRACTICE, PRACTICE.level), { practice: true }))
-    : [];
-
-  return { order, topicMap, rotation, trials, practice };
+  const practice = settings.practice ? PRACTICE_ITEMS.map((item) => makeTrial(item, item.passage)) : [];
+  return { order, rotation: rotation + 1, setMap, itemOrder, trials, practice };
 }
 
 /* ---------------- หน้าจอ ---------------- */
@@ -144,22 +107,20 @@ function renderStart() {
   stopTrialGuards();
   const db = loadDB();
   const settings = loadSettings();
-  const nextNo = db.sessions.reduce((m, s) => Math.max(m, Number(s.participantNo) || 0), 0) + 1;
   setScreen(`
   <section class="card narrow">
     <p class="eyebrow">โครงงานวิจัย</p>
     <h1>ความหนาแน่นของข้อมูลบนหน้าจอ<br>กับความสามารถในการค้นหาข้อมูล</h1>
-    <p class="lead">การทดลองนี้จะแสดงข้อความบนหน้าจอ 3 ชุด ให้คุณค้นหาคำตอบของคำถามจากข้อความที่กำหนด
-    ระบบจะบันทึกเวลาที่ใช้และความถูกต้องของคำตอบ ใช้เวลาประมาณ 5–10 นาที</p>
+    <p class="lead">การทดลองนี้มี 3 ชุด ชุดละ 10 ข้อ แต่ละข้อให้คุณค้นหาคำตอบของคำถามจากบทความสั้น 1 เรื่อง
+    ระบบจะบันทึกเวลาที่ใช้และความถูกต้องของคำตอบ ใช้เวลาประมาณ 15–20 นาที</p>
 
     <form id="start-form" class="form" autocomplete="off">
       <div class="grid2">
-        <label><span>ชื่อเล่น หรือรหัสผู้เข้าร่วม <span class="req">*</span></span>
-          <input name="name" required maxlength="60" placeholder="เช่น P01 หรือ ต้น">
+        <label><span>ชื่อจริง <span class="req">*</span></span>
+          <input name="name" required maxlength="100" pattern=".*\\S.*" title="กรุณากรอกชื่อจริง" placeholder="ชื่อและนามสกุล">
         </label>
-        <label><span>ลำดับผู้เข้าร่วม <span class="req">*</span></span>
-          <input name="no" type="number" min="1" required value="${nextNo}">
-          <small>ใช้จัดลำดับการแสดงผลให้สมดุล (ระบบเติมให้อัตโนมัติ)</small>
+        <label><span>เลขที่ <span class="req">*</span></span>
+          <input name="no" type="number" min="1" step="1" required placeholder="เช่น 12">
         </label>
         <label>อายุ (ปี)
           <input name="age" type="number" min="5" max="100" placeholder="เช่น 16">
@@ -173,7 +134,7 @@ function renderStart() {
       </div>
       <label class="check">
         <input type="checkbox" name="consent" required>
-        ฉันยินยอมเข้าร่วมการทดลอง และยินยอมให้บันทึกผลเพื่อใช้ในการวิเคราะห์ของโครงงานนี้
+        ฉันยินยอมเข้าร่วมการทดลอง และยินยอมให้บันทึกชื่อจริงและผลการทดลองเพื่อใช้ในการวิเคราะห์ของโครงงานนี้
       </label>
 
       <details class="settings">
@@ -181,8 +142,8 @@ function renderStart() {
         <div class="settings-body">
           <label>การจัดลำดับระดับความหนาแน่น
             <select name="counterbalance">
-              <option value="balanced" ${settings.counterbalance === 'balanced' ? 'selected' : ''}>สมดุลตามลำดับผู้เข้าร่วม (แนะนำ)</option>
-              <option value="random" ${settings.counterbalance === 'random' ? 'selected' : ''}>สุ่ม</option>
+              <option value="balanced" ${settings.counterbalance === 'balanced' ? 'selected' : ''}>สมดุลตามเลขที่ (แนะนำ)</option>
+              <option value="random" ${settings.counterbalance === 'random' ? 'selected' : ''}>สุ่มลำดับระดับ</option>
             </select>
           </label>
           <label class="check"><input type="checkbox" name="practice" ${settings.practice ? 'checked' : ''}> มีข้อฝึกหัดก่อนเริ่ม (ไม่บันทึกผล)</label>
@@ -203,15 +164,15 @@ function renderStart() {
     e.preventDefault();
     const f = new FormData(e.target);
     const newSettings = {
-      counterbalance: f.get('counterbalance'),
       practice: f.has('practice'),
+      counterbalance: f.get('counterbalance'),
       shuffleQuestions: f.has('shuffleQuestions'),
       showTimer: f.has('showTimer'),
     };
     saveSettings(newSettings);
     const no = parseInt(f.get('no'), 10);
     const existing = loadDB().sessions.find((s) => Number(s.participantNo) === no);
-    if (existing && !confirm(`ลำดับผู้เข้าร่วม ${no} มีผลบันทึกแล้ว (${existing.name}) ต้องการใช้ลำดับนี้ซ้ำหรือไม่?`)) return;
+    if (existing && !confirm(`เลขที่ ${no} มีผลบันทึกแล้ว (${existing.name}) ต้องการใช้เลขที่นี้ซ้ำหรือไม่?`)) return;
     startRun({
       name: String(f.get('name')).trim(),
       participantNo: no,
@@ -229,9 +190,13 @@ function startRun(participant, settings) {
     startedAt: new Date().toISOString(),
     finishedAt: null,
     completed: false,
+    stimulusSet: STIMULUS_SET,
     counterbalance: settings.counterbalance,
+    shuffleQuestions: settings.shuffleQuestions,
     order: plan.order,
-    topicMap: plan.topicMap,
+    rotation: plan.rotation, // การหมุนแบบที่ 1–3
+    setMap: plan.setMap, // ชุดเรื่องที่ใช้ในแต่ละระดับ
+    itemOrder: plan.itemOrder, // ลำดับข้อที่แสดงในแต่ละระดับ
     screen: { width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio },
     trials: [],
   };
@@ -250,7 +215,7 @@ function renderInstructions() {
       <li>ตอบโดยอาศัย<b>ข้อมูลในข้อความเท่านั้น</b> ไม่ใช้ความรู้เดิม</li>
       <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างอื่นระหว่างทำ</li>
     </ol>
-    <p class="muted">แนะนำให้ใช้โหมดเต็มจอเพื่อลดสิ่งรบกวน</p>
+    <p class="muted">กรุณาใช้โหมดเต็มจอ เพื่อให้เห็นบทความครบโดยไม่ต้องเลื่อนหน้าจอ</p>
     <div class="actions">
       <button class="btn ghost" data-action="fullscreen">เปิดโหมดเต็มจอ</button>
       <button class="btn primary" data-action="begin">${run.plan.practice.length ? 'เริ่มข้อฝึกหัด' : 'เริ่มการทดลอง'}</button>
@@ -290,14 +255,15 @@ function renderBlockIntro(t) {
   <section class="card narrow center">
     <p class="eyebrow">ชุดที่ ${t.block} จาก ${total}</p>
     <h2>${t.block === 1 ? 'พร้อมเริ่มชุดแรก' : 'พักสายตาได้สักครู่'}</h2>
-    <p class="lead">ชุดนี้มี ${currentList().filter((x) => x.block === t.block).length} ข้อ ข้อความจะเป็นชุดใหม่ที่ไม่เกี่ยวกับชุดก่อนหน้า</p>
+    <p class="lead">ชุดนี้มี ${t.blockSize} ข้อ แต่ละข้อใช้บทความใหม่ที่ไม่เกี่ยวกับข้ออื่น</p>
     <div class="actions center"><button class="btn primary" data-action="ready">ไปต่อ</button></div>
   </section>`);
 }
 
 function progressLabel() {
-  const list = currentList();
-  return run.phase === 'practice' ? `ข้อฝึกหัด ${run.idx + 1}/${list.length}` : `ข้อ ${run.idx + 1}/${list.length}`;
+  if (run.phase === 'practice') return `ข้อฝึกหัด ${run.idx + 1}/${currentList().length}`;
+  const t = currentList()[run.idx];
+  return `ชุดที่ ${t.block} · ข้อ ${t.trialInBlock}/${t.blockSize}`;
 }
 
 function renderReady() {
@@ -306,7 +272,7 @@ function renderReady() {
   <section class="card narrow center">
     <p class="eyebrow">${progressLabel()}</p>
     <p class="muted">คำถาม</p>
-    <h2 class="question-big">${esc(t.question.text)}</h2>
+    <h2 class="question-big">${esc(t.item.question)}</h2>
     <p class="muted">เมื่อกดปุ่ม ข้อความจะปรากฏและเริ่มจับเวลาทันที</p>
     <div class="actions center"><button class="btn primary lg" data-action="go" autofocus>เริ่มค้นหา</button></div>
   </section>`);
@@ -314,8 +280,6 @@ function renderReady() {
 
 function renderTrial() {
   const t = currentList()[run.idx];
-  const p = t.passage;
-  const c = p.cfg;
   setScreen(`
   <section class="trial">
     <div class="trial-head">
@@ -323,19 +287,20 @@ function renderTrial() {
       ${run.settings.showTimer ? '<span class="timer" id="timer">0.00 วินาที</span>' : ''}
     </div>
     <div class="qbox">
-      <p class="qtext">${esc(t.question.text)}</p>
+      <p class="qtext">${esc(t.item.question)}</p>
       <div class="options">
-        ${t.options.map((o, i) => `<button class="opt" data-action="answer" data-i="${i}">${esc(o)}</button>`).join('')}
+        ${t.item.options.map((o, i) => `<button class="opt" data-action="answer" data-i="${i}">${OPTION_LABELS[i]}. ${esc(o)}</button>`).join('')}
       </div>
     </div>
-    <article class="passage" style="--fs:${c.fontSize}px;--lh:${c.lineHeight};--cols:${c.columns};--pad:${c.padding}px">
-      <h3>${esc(p.title)}</h3>
-      <div class="passage-body">${p.paragraphs.map((x) => `<p>${esc(x)}</p>`).join('')}</div>
-    </article>
+    <article class="passage" id="passage"><p>${esc(t.passage)}</p></article>
   </section>`);
 
   run.answered = false;
   run.hidden = false;
+  const box = document.getElementById('passage');
+  // บทความแสดงครบทั้งในกรอบและในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
+  run.fullyVisible = box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().bottom <= window.innerHeight
+    && box.getBoundingClientRect().right <= window.innerWidth;
   startTrialGuards();
   // เริ่มจับเวลาหลังจากเบราว์เซอร์วาดข้อความขึ้นจอแล้ว
   requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -356,8 +321,9 @@ function handleAnswer(i) {
   stopTrialGuards();
 
   const t = currentList()[run.idx];
-  const chosen = t.options[i];
-  const isCorrect = chosen === t.question.correct;
+  const { item } = t;
+  const isCorrect = i === item.correctIndex;
+  const levelIndex = LEVEL_KEYS.indexOf(t.level);
 
   if (run.phase === 'practice') {
     return renderPracticeFeedback(isCorrect, t, rt);
@@ -370,16 +336,23 @@ function handleAnswer(i) {
     trialInBlock: t.trialInBlock,
     level: t.level,
     levelLabel: DENSITY_LEVELS[t.level].label,
-    topicId: t.topicId,
-    questionId: t.question.id,
-    question: t.question.text,
-    chosen,
-    correctAnswer: t.question.correct,
+    topicSet: item.set,
+    itemId: item.id,
+    itemNo: item.itemNo,
+    itemType: item.type,
+    question: item.question,
+    chosenLabel: OPTION_LABELS[i],
+    chosen: item.options[i],
+    correctLabel: OPTION_LABELS[item.correctIndex],
+    correctAnswer: item.options[item.correctIndex],
     isCorrect,
     rtMs: Math.round(rt),
-    sentenceCount: t.passage.sentenceCount,
-    charCount: t.passage.charCount,
-    keyPosition: t.keyPosition,
+    choseLure: i === item.lureIndex, // เลือกตัวลวงที่ปรากฏในบทความ
+    sentenceCount: DENSITY_LEVELS[t.level].sentences,
+    charCount: t.charCount,
+    answerSentence: SENTENCE_POSITIONS[item.itemNo].answer[levelIndex],
+    lureSentence: SENTENCE_POSITIONS[item.itemNo].lure[levelIndex],
+    fullyVisible: run.fullyVisible,
     leftPage: run.hidden,
     timestamp: new Date().toISOString(),
   });
@@ -393,7 +366,7 @@ function renderPracticeFeedback(ok, t, rt) {
   <section class="card narrow center">
     <p class="eyebrow">ข้อฝึกหัด</p>
     <h2 class="${ok ? 'ok' : 'bad'}">${ok ? 'ถูกต้อง' : 'ยังไม่ถูก'}</h2>
-    <p class="lead">คำตอบที่ถูกคือ <b>${esc(t.question.correct)}</b><br>ใช้เวลา ${fmtSec(rt)} วินาที</p>
+    <p class="lead">คำตอบที่ถูกคือ <b>${OPTION_LABELS[t.item.correctIndex]}. ${esc(t.item.options[t.item.correctIndex])}</b><br>ใช้เวลา ${fmtSec(rt)} วินาที</p>
     <div class="actions center"><button class="btn primary" data-action="advance">ไปต่อ</button></div>
   </section>`);
 }
@@ -460,6 +433,7 @@ function renderAdmin() {
   const done = db.sessions.filter((s) => s.completed);
   const allTrials = done.flatMap((s) => s.trials);
   const rows = LEVEL_KEYS.map((lv) => ({ lv, ...levelStats(allTrials.filter((t) => t.level === lv)) }));
+  const legacy = LEGACY_DB_KEYS.some((k) => localStorage.getItem(k) !== null);
   const maxRt = Math.max(...rows.map((r) => r.meanCorrect).filter(Number.isFinite), 0.001);
 
   setScreen(`
@@ -500,6 +474,7 @@ function renderAdmin() {
       <button class="btn" data-action="csv-summary">ดาวน์โหลด CSV สรุปรายคน</button>
       <button class="btn" data-action="json-export">สำรองข้อมูล (JSON)</button>
       <label class="btn">นำเข้า JSON (รวมจากเครื่องอื่น)<input type="file" accept=".json,application/json" id="import-file" hidden></label>
+      ${legacy ? '<button class="btn danger" data-action="legacy-clear">ลบผลชุดเดิม</button>' : ''}
       <button class="btn danger" data-action="clear">ลบข้อมูลทั้งหมด</button>
     </div>
     <p class="muted small">ข้อมูลเก็บอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ควรดาวน์โหลดสำรองเป็นระยะ
@@ -509,7 +484,7 @@ function renderAdmin() {
     <div class="table-wrap">
     <table>
       <thead><tr>
-        <th>ลำดับ</th><th>ชื่อ/รหัส</th><th>อายุ</th><th>เพศ</th><th>วันที่</th><th>ลำดับระดับ</th>
+        <th>เลขที่</th><th>ชื่อจริง</th><th>อายุ</th><th>เพศ</th><th>วันที่</th><th>ลำดับระดับ (ชุด)</th>
         <th>ถูก</th><th>เวลาเฉลี่ย (วิ)</th><th>สถานะ</th><th></th>
       </tr></thead>
       <tbody>${db.sessions.length ? db.sessions.slice().sort((a, b) => a.participantNo - b.participantNo).map((s) => `
@@ -519,10 +494,10 @@ function renderAdmin() {
           <td>${esc(s.age ?? '–')}</td>
           <td>${esc(s.gender || '–')}</td>
           <td>${fmtDate(s.startedAt)}</td>
-          <td>${s.order.map((lv) => DENSITY_LEVELS[lv]?.label ?? lv).join(' → ')}</td>
+          <td>${s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ')}</td>
           <td>${s.trials.filter((t) => t.isCorrect).length}/${s.trials.length}</td>
           <td>${fmtNum(mean(s.trials.map((t) => t.rtMs)) / 1000)}</td>
-          <td>${s.completed ? '<span class="tag ok">ครบ</span>' : '<span class="tag warn">ไม่ครบ</span>'}${s.trials.some((t) => t.leftPage) ? ' <span class="tag warn" title="มีการสลับหน้าต่างระหว่างทำข้อ">ออกนอกหน้า</span>' : ''}</td>
+          <td>${s.completed ? '<span class="tag ok">ครบ</span>' : '<span class="tag warn">ไม่ครบ</span>'}${s.trials.some((t) => t.leftPage) ? ' <span class="tag warn" title="มีการสลับหน้าต่างระหว่างทำข้อ">ออกนอกหน้า</span>' : ''}${s.trials.some((t) => !t.fullyVisible) ? ' <span class="tag warn" title="มีข้อที่บทความแสดงไม่ครบโดยไม่ต้องเลื่อน">จอเล็กเกินไป</span>' : ''}</td>
           <td><button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button></td>
         </tr>`).join('') : '<tr><td colspan="10" class="muted center">ยังไม่มีข้อมูล</td></tr>'}
       </tbody>
@@ -557,27 +532,31 @@ const stamp = () => {
 
 function exportTrialsCSV() {
   const db = loadDB();
-  const header = ['participant_no', 'name', 'age', 'gender', 'session_id', 'completed', 'order',
-    'trial', 'block', 'trial_in_block', 'density', 'density_th', 'topic', 'question_id', 'question',
-    'chosen', 'correct_answer', 'is_correct', 'rt_ms', 'rt_sec', 'sentences_on_screen', 'chars_on_screen',
-    'answer_sentence_position', 'left_page', 'timestamp'];
+  const header = ['participant_no', 'name', 'age', 'gender', 'session_id', 'completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled',
+    'trial', 'block', 'trial_in_block', 'density', 'density_th', 'topic_set', 'item_id', 'item_no', 'item_type', 'question',
+    'chosen_label', 'chosen', 'correct_label', 'correct_answer', 'is_correct', 'chose_lure', 'rt_ms', 'rt_sec',
+    'sentences_on_screen', 'chars_on_screen', 'answer_sentence', 'lure_sentence', 'left_page', 'fully_visible',
+    'screen_width', 'screen_height', 'timestamp'];
   const rows = [header];
   db.sessions.forEach((s) => s.trials.forEach((t) => rows.push([
-    s.participantNo, s.name, s.age, s.gender, s.sessionId, s.completed ? 1 : 0, s.order.join('>'),
-    t.trialOverall, t.block, t.trialInBlock, t.level, t.levelLabel, t.topicId, t.questionId, t.question,
-    t.chosen, t.correctAnswer, t.isCorrect ? 1 : 0, t.rtMs, fmtSec(t.rtMs), t.sentenceCount, t.charCount,
-    t.keyPosition, t.leftPage ? 1 : 0, t.timestamp,
+    s.participantNo, s.name, s.age, s.gender, s.sessionId, s.completed ? 1 : 0, s.order.join('>'), s.counterbalance, s.rotation, s.shuffleQuestions ? 1 : 0,
+    t.trialOverall, t.block, t.trialInBlock, t.level, t.levelLabel, t.topicSet, t.itemId, t.itemNo, t.itemType, t.question,
+    t.chosenLabel, t.chosen, t.correctLabel, t.correctAnswer, t.isCorrect ? 1 : 0, t.choseLure ? 1 : 0, t.rtMs, fmtSec(t.rtMs),
+    t.sentenceCount, t.charCount, t.answerSentence, t.lureSentence, t.leftPage ? 1 : 0, t.fullyVisible ? 1 : 0,
+    s.screen.width, s.screen.height, t.timestamp,
   ])));
   download(`density_trials_${stamp()}.csv`, toCSV(rows), 'text/csv;charset=utf-8');
 }
 
 function exportSummaryCSV() {
   const db = loadDB();
-  const header = ['participant_no', 'name', 'age', 'gender', 'completed', 'order'];
+  const header = ['participant_no', 'name', 'age', 'gender', 'completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled'];
+  LEVEL_KEYS.forEach((lv) => header.push(`set_${lv}`, `item_order_${lv}`));
   LEVEL_KEYS.forEach((lv) => header.push(`acc_${lv}_pct`, `rt_${lv}_all_sec`, `rt_${lv}_correct_sec`));
   const rows = [header];
   db.sessions.forEach((s) => {
-    const r = [s.participantNo, s.name, s.age, s.gender, s.completed ? 1 : 0, s.order.join('>')];
+    const r = [s.participantNo, s.name, s.age, s.gender, s.completed ? 1 : 0, s.order.join('>'), s.counterbalance, s.rotation, s.shuffleQuestions ? 1 : 0];
+    LEVEL_KEYS.forEach((lv) => r.push(s.setMap[lv], s.itemOrder[lv].join('>')));
     LEVEL_KEYS.forEach((lv) => {
       const st = levelStats(s.trials.filter((t) => t.level === lv));
       r.push(fmtNum(st.acc, 1), fmtNum(st.meanAll, 3), fmtNum(st.meanCorrect, 3));
@@ -599,6 +578,7 @@ function importJSON(e) {
     try {
       const incoming = JSON.parse(reader.result);
       if (!Array.isArray(incoming.sessions)) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
+      if (incoming.sessions.some((s) => s.stimulusSet !== STIMULUS_SET)) throw new Error('ไฟล์นี้มีผลจากเนื้อหาคนละชุด จึงรวมกับผลชุดนี้ไม่ได้');
       const db = loadDB();
       let added = 0; let updated = 0;
       incoming.sessions.forEach((s) => {
@@ -633,10 +613,15 @@ app.addEventListener('click', (e) => {
     case 'csv-trials': return exportTrialsCSV();
     case 'csv-summary': return exportSummaryCSV();
     case 'json-export': return exportJSON();
+    case 'legacy-clear':
+      if (confirm('ลบผลจากเนื้อหาชุดก่อนหน้าทั้งหมดในเครื่องนี้? ลบแล้วกู้คืนไม่ได้ ผลของชุดปัจจุบันจะไม่ถูกลบ')) {
+        LEGACY_DB_KEYS.forEach((k) => localStorage.removeItem(k)); renderAdmin();
+      }
+      return undefined;
     case 'delete': {
       const db = loadDB();
       const s = db.sessions.find((x) => x.sessionId === el.dataset.id);
-      if (s && confirm(`ลบผลของ "${s.name}" (ลำดับ ${s.participantNo}) ?`)) {
+      if (s && confirm(`ลบผลของ "${s.name}" (เลขที่ ${s.participantNo}) ?`)) {
         db.sessions = db.sessions.filter((x) => x.sessionId !== el.dataset.id);
         saveDB(db); renderAdmin();
       }
