@@ -429,25 +429,27 @@ function fitLayout() {
     const heightOf = (el) => Math.ceil(el.getBoundingClientRect().height);
     const box = document.getElementById('passage');
     const p = box.querySelector('p');
-    let qh = 0;
-    let oh = 0;
-    TOPICS.forEach((item) => {
-      app.querySelector('.qtext').textContent = item.question;
-      app.querySelectorAll('.opt').forEach((b, i) => { b.textContent = `${OPTION_LABELS[i]}. ${item.options[i]}`; });
-      qh = Math.max(qh, heightOf(qbox));
-      oh = Math.max(oh, heightOf(options));
-    });
-    // กันพื้นที่เท่ากันทุกข้อ บทความจึงเริ่มที่ตำแหน่งเดิมเสมอ
-    root.style.setProperty('--qbox-h', `${qh}px`);
-    root.style.setProperty('--options-h', `${oh}px`);
-    const used = box.getBoundingClientRect().top + window.scrollY + parseFloat(getComputedStyle(box).marginBottom) + oh + 8;
-    const height = Math.max(220, Math.floor(window.innerHeight - used));
-    root.style.setProperty('--passage-h', `${height}px`);
     const longest = TOPICS.map((x) => x.passages.high);
-    const fits = () => longest.every((text) => { p.textContent = text; return box.scrollHeight <= box.clientHeight; });
-    let font = FONT_MAX;
-    root.style.setProperty('--passage-font', `${font}px`);
-    while (font > FONT_MIN && !fits()) { font -= 0.5; root.style.setProperty('--passage-font', `${font}px`); }
+    // ลองจากตัวอักษรใหญ่ไปเล็ก คำถามใหญ่กว่าบทความ 1.2 เท่าเสมอ (style.css) จึงต้องวัดความสูงใหม่ทุกขนาด
+    for (let font = FONT_MAX; font >= FONT_MIN; font -= 0.5) {
+      root.style.setProperty('--passage-font', `${font}px`);
+      root.style.removeProperty('--qbox-h');
+      root.style.removeProperty('--options-h');
+      let qh = 0;
+      let oh = 0;
+      TOPICS.forEach((item) => {
+        app.querySelector('.qtext').textContent = item.question;
+        app.querySelectorAll('.opt').forEach((b, k) => { b.textContent = `${OPTION_LABELS[k]}. ${item.options[k]}`; });
+        qh = Math.max(qh, heightOf(qbox));
+        oh = Math.max(oh, heightOf(options));
+      });
+      // กันพื้นที่เท่ากันทุกข้อ บทความจึงเริ่มที่ตำแหน่งเดิมเสมอ
+      root.style.setProperty('--qbox-h', `${qh}px`);
+      root.style.setProperty('--options-h', `${oh}px`);
+      const used = box.getBoundingClientRect().top + window.scrollY + parseFloat(getComputedStyle(box).marginBottom) + oh + 8;
+      root.style.setProperty('--passage-h', `${Math.max(220, Math.floor(window.innerHeight - used))}px`);
+      if (longest.every((text) => { p.textContent = text; return box.scrollHeight <= box.clientHeight; })) break;
+    }
   }
   run.layout = { width: window.innerWidth, height: window.innerHeight };
 }
