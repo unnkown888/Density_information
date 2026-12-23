@@ -2,7 +2,10 @@
  * หน้าผู้วิจัย: ผู้เข้าร่วม / รายละเอียดรายคน / วิเคราะห์ผล / ส่งออกข้อมูล
  * ===================================================================== */
 
-const adminState = { analysisId: '', exportLevel: '' };
+// บัญชีเดียวใช้ร่วมกันทั้งทีม เว็บนี้ไม่มีเซิร์ฟเวอร์ รหัสจึงอยู่ในไฟล์นี้
+// กันผู้เข้าร่วมเปิดดูหรือกดเปลี่ยนค่าได้ แต่กันคนที่เปิดดูโค้ดไม่ได้
+const RESEARCHER = { user: 'user888', pass: '1234' };
+const adminState = { loggedIn: false, analysisId: '', exportLevel: '' };
 const bySessionNo = (a, b) => a.participantNo - b.participantNo;
 const orderText = (s) => s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ');
 const allRows = (s) => s.order.flatMap((lv) => sectionTrials(s, lv));
@@ -15,21 +18,84 @@ function sessionTags(s) {
   const small = s.trials.some((t) => !t.fullyVisible);
   return `${s.completed ? '<span class="tag ok">ครบ</span>' : `<span class="tag warn">ไม่ครบ ${s.trials.length}/${rows.length}</span>`}
     ${errors ? `<span class="tag warn" title="ข้อที่ออกนอกหน้าหรือระบบมีปัญหา ไม่นำเวลามาคิด">ผิดพลาด ${errors} ข้อ</span>` : ''}
-    ${small ? '<span class="tag warn" title="มีข้อที่บทความแสดงไม่ครบโดยไม่ต้องเลื่อน">จอเล็กเกินไป</span>' : ''}`;
+    ${small ? '<span class="tag warn" title="มีข้อที่บทความหรือตัวเลือกแสดงไม่ครบจอโดยไม่ต้องเลื่อน">จอเล็กเกินไป</span>' : ''}`;
 }
 
 function adminScreen(tab, body) {
   stopTrialGuards();
-  const tabs = [['admin', 'ผู้เข้าร่วม'], ['analysis', 'วิเคราะห์ผล'], ['export', 'ส่งออกข้อมูล']];
+  const tabs = [['admin', 'ผู้เข้าร่วม'], ['analysis', 'วิเคราะห์ผล'], ['export', 'ส่งออกข้อมูล'], ['settings', 'ตั้งค่าการทดลอง']];
   setScreen(`
   <section class="card wide">
     <div class="admin-head">
       <h1>ผลการทดลอง</h1>
-      <button class="btn ghost" data-action="home">← กลับหน้าแรก</button>
+      <button class="btn ghost" data-action="home">ออกจากระบบ</button>
     </div>
     <nav class="tabs">${tabs.map(([a, label]) => `<button data-action="${a}" ${a === tab ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
     ${body}
   </section>`);
+}
+
+/* ---------------- เข้าสู่ระบบ ---------------- */
+function renderLogin() {
+  setScreen(`
+  <section class="card login">
+    <h1>เข้าสู่ระบบทีมวิจัย</h1>
+    <form id="login-form" class="form">
+      <label><span>ชื่อผู้ใช้</span><input name="user" required autocomplete="username" autocapitalize="none" autofocus></label>
+      <label><span>รหัสผ่าน</span><input name="pass" type="password" required autocomplete="current-password"></label>
+      <p class="error" id="login-error" role="alert" hidden>ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p>
+      <div class="actions">
+        <button type="submit" class="btn primary">เข้าสู่ระบบ</button>
+        <button type="button" class="btn ghost" data-action="home">กลับหน้าแรก</button>
+      </div>
+    </form>
+  </section>`);
+  const form = document.getElementById('login-form');
+  form.elements.user.focus();
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { user, pass } = form.elements;
+    if (user.value.trim() === RESEARCHER.user && pass.value === RESEARCHER.pass) {
+      adminState.loggedIn = true;
+      renderAdmin();
+      return;
+    }
+    document.getElementById('login-error').hidden = false;
+    pass.value = '';
+    pass.focus();
+  });
+}
+
+/* ---------------- ตั้งค่าการทดลอง ---------------- */
+function renderSettings() {
+  const s = loadSettings();
+  const check = (name, label) => `<label class="check"><input type="checkbox" name="${name}" ${s[name] ? 'checked' : ''}> ${label}</label>`;
+  adminScreen('settings', `
+    <p class="muted">มีผลกับผู้เข้าร่วมคนถัดไปในเครื่องนี้ ควรใช้ค่าเดียวกันทุกคนและทุกเครื่อง</p>
+    <form id="settings-form" class="form">
+      <label class="search">การจัดลำดับระดับความหนาแน่น
+        <select name="counterbalance">
+          <option value="balanced" ${s.counterbalance === 'balanced' ? 'selected' : ''}>สมดุลตามเลขที่ (แนะนำ)</option>
+          <option value="random" ${s.counterbalance === 'random' ? 'selected' : ''}>สุ่มลำดับระดับ</option>
+        </select>
+      </label>
+      ${check('practice', 'มีข้อฝึกหัดก่อนเริ่ม (ไม่บันทึกผล)')}
+      ${check('shuffleQuestions', 'สุ่มลำดับคำถามภายในแต่ละชุด')}
+      ${check('showTimer', 'แสดงนาฬิกาจับเวลาให้ผู้เข้าร่วมเห็น')}
+      <p class="ok" id="settings-saved" role="status"></p>
+    </form>`);
+  const form = document.getElementById('settings-form');
+  form.addEventListener('submit', (e) => e.preventDefault());
+  form.addEventListener('change', () => {
+    const f = new FormData(form);
+    saveSettings({
+      counterbalance: f.get('counterbalance'),
+      practice: f.has('practice'),
+      shuffleQuestions: f.has('shuffleQuestions'),
+      showTimer: f.has('showTimer'),
+    });
+    document.getElementById('settings-saved').textContent = '✓ บันทึกการตั้งค่าแล้ว';
+  });
 }
 
 /* ---------------- ผู้เข้าร่วม ---------------- */
@@ -98,7 +164,7 @@ function renderDetail(id) {
       <div><dt>วิธีจัดลำดับ / การหมุนชุด</dt><dd>${s.counterbalance === 'random' ? 'สุ่ม' : 'สมดุลตามเลขที่'} / แบบที่ ${esc(s.rotation)}</dd></div>
       <div><dt>อายุ / เพศ</dt><dd>${esc(s.age ?? '–')} / ${esc(s.gender || '–')}</dd></div>
       <div><dt>เริ่ม / จบ</dt><dd>${fmtDate(s.startedAt)} / ${fmtDate(s.finishedAt)}</dd></div>
-      <div><dt>เวลาพักจริง (ไม่รวมในเวลาตอบ)</dt><dd>${rests.length ? rests.map((x) => `หลังชุดที่ ${esc(x.afterBlock)}: ${fmtSec(x.durationMs)} วินาที`).join(', ') : '–'}</dd></div>
+      <div><dt>เวลาพักจริง (ไม่รวมในเวลาตอบ)</dt><dd>${rests.length ? rests.map((x) => `หลังชุดที่ ${esc(x.afterBlock)}: ${fmtSec(x.durationMs)} วินาที${x.skipped ? ' (กดข้าม)' : ''}`).join(', ') : '–'}</dd></div>
       <div><dt>ขนาดหน้าจอตอนเริ่ม</dt><dd>${esc(s.screen.width)} × ${esc(s.screen.height)}</dd></div>
     </dl>
     <h2>สรุปรายชุด</h2>
@@ -240,7 +306,7 @@ function dataIssues(sessions) {
     partial.length && `ทำไม่ครบ: ${partial.join(', ')}`,
     missing && `ข้อที่ขาดหาย ${missing} ข้อ`,
     errors && `ข้อที่มีข้อผิดพลาด ${errors} ข้อ (ไม่นำเวลามาคิด)`,
-    small.length && `บทความแสดงไม่ครบจอ: ${small.join(', ')}`,
+    small.length && `บทความหรือตัวเลือกแสดงไม่ครบจอ: ${small.join(', ')}`,
     random && `ใช้ลำดับแบบสุ่ม ${random} คน จึงไม่เป็นไปตามแผน Counterbalancing`,
   ].filter(Boolean);
 }
@@ -323,8 +389,12 @@ const STAT_COLS = ['n_correct', 'n_wrong', 'n_missing', 'accuracy_pct', 'total_t
 const statCells = (x) => [x.correct, x.wrong, x.missing, num(x.accuracy, 1), num(x.total), num(x.mean), num(x.sd), num(x.meanCorrect), num(x.meanWrong), x.nTime];
 
 function exportSectionsCSV() {
-  saveCSV(`sections${levelSuffix()}`, [...DESIGN_COLS, 'block', 'density', 'topic_set', ...STAT_COLS],
-    (s) => exportLevels(s).map((lv) => [...designCells(s), s.order.indexOf(lv) + 1, lv, s.setMap[lv], ...statCells(sectionStats(sectionTrials(s, lv)))]));
+  saveCSV(`sections${levelSuffix()}`, [...DESIGN_COLS, 'block', 'density', 'topic_set', ...STAT_COLS, 'rest_before_sec', 'rest_skipped'],
+    (s) => exportLevels(s).map((lv) => {
+      const block = s.order.indexOf(lv) + 1;
+      const rest = (s.rests ?? []).find((x) => x.afterBlock === block - 1); // พักก่อนเริ่มชุดนี้ ชุดแรกเว้นว่าง
+      return [...designCells(s), block, lv, s.setMap[lv], ...statCells(sectionStats(sectionTrials(s, lv))), rest ? num(rest.durationMs / 1000) : '', bit(rest?.skipped)];
+    }));
 }
 
 function exportSummaryCSV() {
@@ -362,6 +432,7 @@ const adminActions = {
   admin: () => renderAdmin(),
   analysis: () => renderAnalysis(),
   export: () => renderExport(),
+  settings: () => renderSettings(),
   detail: (el) => renderDetail(el.dataset.id),
   'csv-trials': () => exportTrialsCSV(),
   'csv-sections': () => exportSectionsCSV(),

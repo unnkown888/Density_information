@@ -11,6 +11,7 @@ const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
 const PLANNED_PARTICIPANTS = 36;
 const REST_MS = 30000; // เวลาพักระหว่างชุด ไม่รวมในเวลาตอบ
+const SKIP_REST_AFTER_MS = 3000; // กดข้ามการพักได้หลังจากนี้
 const CLICK_GUARD_MS = 300; // ไม่รับคลิกทันทีหลังเปลี่ยนหน้า กันดับเบิลคลิกข้ามหน้า
 const TOPIC_SETS = ['A', 'B', 'C'];
 const OPTION_LABELS = ['ก', 'ข', 'ค', 'ง'];
@@ -157,8 +158,8 @@ function setScreen(html) {
 function renderStart() {
   stopTrialGuards();
   run = null;
+  adminState.loggedIn = false; // กลับหน้าแรก = ออกจากระบบ ให้คนถัดไปใช้เครื่องได้
   const db = loadDB();
-  const settings = loadSettings();
   setScreen(`
   <section class="card narrow">
     <p class="eyebrow">โครงงานวิจัย</p>
@@ -189,25 +190,10 @@ function renderStart() {
         ฉันยินยอมเข้าร่วมการทดลอง และยินยอมให้บันทึกชื่อจริงและผลการทดลองเพื่อใช้ในการวิเคราะห์ของโครงงานนี้
       </label>
 
-      <details class="settings">
-        <summary>ตั้งค่าสำหรับผู้วิจัย</summary>
-        <div class="settings-body">
-          <label>การจัดลำดับระดับความหนาแน่น
-            <select name="counterbalance">
-              <option value="balanced" ${settings.counterbalance === 'balanced' ? 'selected' : ''}>สมดุลตามเลขที่ (แนะนำ)</option>
-              <option value="random" ${settings.counterbalance === 'random' ? 'selected' : ''}>สุ่มลำดับระดับ</option>
-            </select>
-          </label>
-          <label class="check"><input type="checkbox" name="practice" ${settings.practice ? 'checked' : ''}> มีข้อฝึกหัดก่อนเริ่ม (ไม่บันทึกผล)</label>
-          <label class="check"><input type="checkbox" name="shuffleQuestions" ${settings.shuffleQuestions ? 'checked' : ''}> สุ่มลำดับคำถามภายในแต่ละชุด</label>
-          <label class="check"><input type="checkbox" name="showTimer" ${settings.showTimer ? 'checked' : ''}> แสดงนาฬิกาจับเวลาให้ผู้เข้าร่วมเห็น</label>
-          <div><button type="button" class="btn" data-action="admin">ดูผลการทดลอง (ผู้วิจัย)</button></div>
-        </div>
-      </details>
-
       <p class="error" id="start-error" role="alert" hidden></p>
       <div class="actions">
         <button type="submit" class="btn primary">เริ่มการทดลอง</button>
+        <button type="button" class="btn ghost" data-action="login">เข้าสู่ระบบทีมวิจัย</button>
       </div>
     </form>
     <p class="muted small">ผลที่บันทึกแล้วในเครื่องนี้: ${db.sessions.length} คน</p>
@@ -216,13 +202,6 @@ function renderStart() {
   document.getElementById('start-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    const newSettings = {
-      practice: f.has('practice'),
-      counterbalance: f.get('counterbalance'),
-      shuffleQuestions: f.has('shuffleQuestions'),
-      showTimer: f.has('showTimer'),
-    };
-    saveSettings(newSettings);
     const no = parseInt(f.get('no'), 10);
     // เลขที่ซ้ำไม่ได้ ยกเว้นครั้งก่อนเปิดค้างไว้โดยยังไม่ได้ตอบสักข้อ
     const db2 = loadDB();
@@ -239,7 +218,7 @@ function renderStart() {
       participantNo: no,
       age: f.get('age') ? Number(f.get('age')) : null,
       gender: f.get('gender') || '',
-    }, newSettings);
+    }, loadSettings());
   });
 }
 
@@ -278,7 +257,7 @@ function renderInstructions() {
       <li>เมื่อคลิกตัวเลือก ระบบจะ<b>ส่งคำตอบและหยุดเวลาทันที</b> กลับไปแก้ไม่ได้</li>
       <li>ตอบโดยอาศัย<b>ข้อมูลในข้อความเท่านั้น</b> ไม่ใช้ความรู้เดิม</li>
       <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างอื่นระหว่างทำ</li>
-      <li>เมื่อจบแต่ละชุดจะมีเวลาพัก <b>30 วินาที</b> ซึ่งไม่นับรวมในเวลาตอบ</li>
+      <li>เมื่อจบแต่ละชุดจะมีเวลาพัก <b>30 วินาที</b> ซึ่งไม่นับรวมในเวลาตอบ และกดข้ามได้ถ้าพร้อมก่อน</li>
     </ol>
     <p class="muted">กรุณาใช้โหมดเต็มจอ เพื่อให้เห็นบทความครบโดยไม่ต้องเลื่อนหน้าจอ</p>
     <div class="actions">
@@ -343,23 +322,29 @@ function renderRest(next) {
     </div>
     ${timeNote(st)}
     <p class="lead rest" id="rest-text" role="timer"></p>
-    <div class="actions center"><button class="btn primary" id="rest-btn" data-action="end-rest" disabled>เริ่มชุดที่ ${next.block}</button></div>
+    <div class="actions center"><button class="btn primary charge" id="rest-btn" data-action="end-rest" style="--charge: ${SKIP_REST_AFTER_MS}ms" disabled></button></div>
   </section>`);
 
   run.rest = { afterBlock: next.block - 1, startedAt: new Date().toISOString(), t0: performance.now() };
   const tick = () => {
-    const left = Math.ceil((REST_MS - (performance.now() - run.rest.t0)) / 1000);
+    const elapsed = performance.now() - run.rest.t0;
+    const left = Math.ceil((REST_MS - elapsed) / 1000);
+    const wait = Math.ceil((SKIP_REST_AFTER_MS - elapsed) / 1000);
+    const btn = document.getElementById('rest-btn');
+    btn.disabled = wait > 0;
+    btn.textContent = left <= 0 ? `เริ่มชุดที่ ${next.block}` : wait > 0 ? `ข้ามการพัก (${wait})` : 'ข้ามการพัก';
     document.getElementById('rest-text').textContent = left > 0 ? `พักสายตา เหลืออีก ${left} วินาที` : 'ครบเวลาพักแล้ว กดปุ่มเมื่อพร้อม';
-    if (left <= 0) { document.getElementById('rest-btn').disabled = false; clearInterval(run.restTimer); }
+    if (left <= 0) clearInterval(run.restTimer);
   };
-  run.restTimer = setInterval(tick, 200);
+  run.restTimer = setInterval(tick, 100);
   tick();
 }
 
 function endRest() {
   const { t0, ...rest } = run.rest;
   clearInterval(run.restTimer);
-  run.session.rests.push({ ...rest, durationMs: Math.round(performance.now() - t0) });
+  const durationMs = Math.round(performance.now() - t0);
+  run.session.rests.push({ ...rest, durationMs, skipped: durationMs < REST_MS });
   run.rest = null;
   persistThen(renderReady);
 }
@@ -405,22 +390,22 @@ function renderTrial() {
       <span class="pill">${progressLabel()}</span>
       ${run.settings.showTimer ? '<span class="timer" id="timer">0.00 วินาที</span>' : ''}
     </div>
+    <article class="passage" id="passage"><p>${esc(t.passage)}</p></article>
     <div class="qbox">
       <p class="qtext">${esc(t.item.question)}</p>
       <div class="options">
         ${t.item.options.map((o, i) => `<button class="opt" data-action="answer" data-i="${i}">${OPTION_LABELS[i]}. ${esc(o)}</button>`).join('')}
       </div>
     </div>
-    <article class="passage" id="passage"><p>${esc(t.passage)}</p></article>
   </section>`);
 
   run.answered = false;
   run.hidden = false;
   run.scriptError = false;
   const box = document.getElementById('passage');
-  // บทความแสดงครบทั้งในกรอบและในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
-  run.fullyVisible = box.scrollHeight <= box.clientHeight && box.getBoundingClientRect().bottom <= window.innerHeight
-    && box.getBoundingClientRect().right <= window.innerWidth;
+  // บทความ คำถาม และตัวเลือกแสดงครบในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
+  const area = document.querySelector('.trial').getBoundingClientRect();
+  run.fullyVisible = box.scrollHeight <= box.clientHeight && area.bottom <= window.innerHeight && area.right <= window.innerWidth;
   startTrialGuards();
   // เริ่มจับเวลาหลังจากเบราว์เซอร์วาดข้อความขึ้นจอแล้ว
   const current = run;
@@ -566,6 +551,7 @@ const flowActions = {
 };
 const pageActions = {
   home: () => { exitFullscreen(); renderStart(); },
+  login: () => renderLogin(),
   fullscreen: () => enterFullscreen(),
   'retry-save': () => persistThen(run.retry),
   'save-file': () => download(`density_${participantCode(run.session.participantNo)}.json`, JSON.stringify({ sessions: [run.session] }, null, 2), 'application/json'),
@@ -579,7 +565,9 @@ app.addEventListener('click', (e) => {
     if (run && performance.now() - screenAt >= CLICK_GUARD_MS) flowActions[action](el);
     return;
   }
-  (pageActions[action] || adminActions[action])?.(el);
+  if (pageActions[action]) pageActions[action](el);
+  else if (adminState.loggedIn) adminActions[action]?.(el);
+  else if (adminActions[action]) renderLogin();
 });
 
 // เตือนก่อนปิดหน้าระหว่างทดลอง และบันทึกไว้ถ้าปิดจริง
