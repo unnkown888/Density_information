@@ -4,9 +4,9 @@
  * ไฟล์นี้ = ฝั่งผู้เข้าร่วม การจับเวลา และการบันทึก | admin.js = ฝั่งผู้วิจัย
  * ===================================================================== */
 
-const DB_KEY = 'density_experiment_db_v6';
-// ผลจากเนื้อหาชุดก่อน ๆ (v1 = 9 ข้อ, v2 = 30 ข้อแบบไม่หมุนชุด, v3 = บทความก่อนปรับให้ 30 เรื่องต่างกัน, v4 = ข้อเวลาแบบใช้ข้อมูลจุดเดียว, v5 = ข้อเวลาแบบคำนวณ) ไม่ใช้แล้ว ลบได้จากหน้าผู้วิจัย
-const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5'];
+const DB_KEY = 'density_experiment_db_v7';
+// ผลจากเนื้อหาชุดก่อน ๆ (v1 = 9 ข้อ, v2 = 30 ข้อแบบไม่หมุนชุด, v3 = บทความก่อนปรับให้ 30 เรื่องต่างกัน, v4 = ข้อเวลาแบบใช้ข้อมูลจุดเดียว, v5 = ข้อเวลาแบบคำนวณ, v6 = ข้อเวลาแบบเชื่อมโยง) ไม่ใช้แล้ว ลบได้จากหน้าผู้วิจัย
+const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5', 'density_experiment_db_v6'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
 const PLANNED_PARTICIPANTS = 36;
@@ -524,7 +524,6 @@ function handleAnswer(i) {
     sentenceCount: DENSITY_LEVELS[t.level].sentences,
     charCount: t.charCount,
     answerSentence: SENTENCE_POSITIONS[item.itemNo].answer[levelIndex],
-    answerSentence2: SENTENCE_POSITIONS[item.itemNo].answer2?.[levelIndex] ?? null, // เฉพาะข้อที่ต้องใช้ข้อมูล 2 จุด
     lureSentence: SENTENCE_POSITIONS[item.itemNo].lure[levelIndex],
     fullyVisible: run.fullyVisible,
     fontPx: run.frame.fontPx,
