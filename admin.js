@@ -379,12 +379,12 @@ function exportTrialsCSV() {
   saveCSV(`trials${levelSuffix()}`, [...DESIGN_COLS, 'age', 'gender',
     'trial', 'block', 'trial_in_block', 'density', 'density_th', 'topic_set', 'item_id', 'item_no', 'item_type', 'question',
     'chosen_label', 'chosen', 'correct_label', 'correct_answer', 'is_correct', 'chose_lure', 'rt_sec', 'data_status', 'status_reason',
-    'sentences_on_screen', 'chars_on_screen', 'answer_sentence', 'lure_sentence', 'left_page', 'fully_visible',
+    'sentences_on_screen', 'chars_on_screen', 'answer_sentence', 'answer_sentence_2', 'lure_sentence', 'left_page', 'fully_visible',
     'font_px', 'frame_width', 'frame_height', 'screen_width', 'screen_height', 'timestamp'],
   (s) => exportLevels(s).flatMap((lv) => sectionTrials(s, lv)).map((t) => [...designCells(s), s.age, s.gender,
     t.trialOverall, t.block, t.trialInBlock, t.level, t.levelLabel, t.topicSet, t.itemId, t.itemNo, t.itemType, t.question,
     t.chosenLabel, t.chosen, t.correctLabel, t.correctAnswer, bit(t.isCorrect), bit(t.choseLure), validTime(t.rtMs) ? num(t.rtMs / 1000) : '', t.status, t.statusReason,
-    t.sentenceCount, t.charCount, t.answerSentence, t.lureSentence, bit(t.leftPage), bit(t.fullyVisible),
+    t.sentenceCount, t.charCount, t.answerSentence, t.answerSentence2 ?? '', t.lureSentence, bit(t.leftPage), bit(t.fullyVisible),
     t.fontPx, t.frameWidth, t.frameHeight, s.screen.width, s.screen.height, t.timestamp]));
 }
 
