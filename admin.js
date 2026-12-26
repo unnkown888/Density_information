@@ -32,7 +32,10 @@ function refreshAdmin() {
   const typed = box?.value ?? '';
   const focused = box && document.activeElement === box;
   const y = window.scrollY;
+  const x = document.querySelector('.table-wrap')?.scrollLeft ?? 0;
   draw();
+  const table = document.querySelector('.table-wrap');
+  if (table) table.scrollLeft = x;
   const next = document.getElementById('search');
   if (next && (typed || focused)) {
     next.value = typed;
@@ -168,13 +171,13 @@ function renderAdmin() {
           ${LEVEL_KEYS.map((lv) => { const st = sectionStats(sectionTrials(s, lv)); return `<td>${st.answered ? `${st.correct}/${st.n}` : '–'}</td><td>${secText(st.mean)}</td>`; }).join('')}
           <td>${sessionTags(s)}</td>
           <td><button class="link" data-action="detail" data-id="${esc(s.sessionId)}">รายละเอียด</button>
-            ${live.key ? '' : `&nbsp;<button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button>`}</td>
+            <button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button></td>
         </tr>`).join('')}
         <tr id="no-people" ${sessions.length ? 'hidden' : ''}><td colspan="11" class="muted center">${sessions.length ? 'ไม่พบผู้เข้าร่วมที่ค้นหา' : 'ยังไม่มีข้อมูล'}</td></tr>
       </tbody>
     </table>
     </div>
-    ${live.key ? '<p class="muted small">ถ้าต้องการลบผลของใคร ให้ลบแถวของคนนั้นในแผ่น “สรุปรายคน” ของ Google Sheets</p>' : `<div class="actions wrap top">
+    ${live.key ? '' : `<div class="actions wrap top">
       ${legacy ? '<button class="btn danger" data-action="legacy-clear">ลบผลชุดเดิม</button>' : ''}
       <button class="btn danger" data-action="clear">ลบข้อมูลทั้งหมด</button>
     </div>`}`);
@@ -487,7 +490,17 @@ const adminActions = {
       LEGACY_DB_KEYS.forEach((k) => localStorage.removeItem(k)); renderAdmin();
     }
   },
-  delete: (el) => {
+  delete: async (el) => {
+    if (live.key) {
+      const who = findSession(el.dataset.id);
+      if (!who || !confirm(`ยืนยันลบผลของ "${who.name}" (${participantCode(who.participantNo)}) ?\n\nจะลบออกจากทั้งหน้าเว็บและ Google Sheets และกู้คืนจากหน้าเว็บไม่ได้${who.completed ? '' : '\n\nคนนี้ยังทำไม่เสร็จ ถ้าเขาทำต่อจนจบ ผลจะถูกส่งเข้ามาใหม่'}`)) return;
+      el.disabled = true;
+      el.textContent = 'กำลังลบ…';
+      const problem = await removeResult(who.sessionId);
+      if (problem) alert(`ลบไม่สำเร็จ: ${problem}`);
+      refreshAdmin();
+      return;
+    }
     const db = loadDB();
     const s = db.sessions.find((x) => x.sessionId === el.dataset.id);
     if (s && confirm(`ลบผลของ "${s.name}" (${participantCode(s.participantNo)}) ? ลบแล้วกู้คืนไม่ได้`)) {

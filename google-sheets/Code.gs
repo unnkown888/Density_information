@@ -2,11 +2,12 @@
  * รับผลการทดลองจากหน้าเว็บมาเก็บใน Google Sheets ไฟล์นี้
  * วิธีตั้งค่าอยู่ใน google-sheets/วิธีตั้งค่า.md
  *
- * หน้าเว็บส่งมา 4 แบบ
+ * หน้าเว็บส่งมา 5 แบบ
  *  - reserve : จองเลขที่ตอนกดเริ่ม กันเลขซ้ำข้ามเครื่อง
  *  - progress: ส่งผลเท่าที่ทำแล้วช่วงพักระหว่างชุด
  *  - finish  : ส่งผลทั้งหมดเมื่อทำครบ 30 ข้อ
  *  - results : หน้าผู้วิจัยขอดูผลทุกคน ต้องมีรหัสตรงกับ VIEW_KEY
+ *  - remove  : หน้าผู้วิจัยสั่งลบผลของหนึ่งคน ต้องมีรหัสตรงกับ VIEW_KEY
  *
  * ตั้ง VIEW_KEY ที่ การตั้งค่าโปรเจ็กต์ → คุณสมบัติของสคริปต์ (อย่าพิมพ์รหัสลงในไฟล์นี้)
  * ===================================================================== */
@@ -51,6 +52,7 @@ function write(data) {
     if (data.action === 'reserve') return reply(reserve(data));
     if (data.action === 'progress') return reply(progress(data));
     if (data.action === 'finish') return reply(finish(data));
+    if (data.action === 'remove') return reply(remove(data));
     return reply({ ok: false, error: 'bad_request' });
   } finally {
     lock.releaseLock();
@@ -115,7 +117,9 @@ function saveWeb(row, session) {
   const at = webIndex(sheet).findIndex((r) => r[0] === row[0]);
   // เติม ~ นำหน้า กันชีตอ่านข้อความเป็นสูตรหรือตัวเลข
   const parts = [0, 1, 2].map((i) => `~${text.slice(i * CHUNK, (i + 1) * CHUNK)}`);
-  sheet.getRange(at < 0 ? sheet.getLastRow() + 1 : at + 2, 1, 1, WEB_HEAD.length).setValues([[row[0], row[COL_NO - 1], Date.now(), ...parts]]);
+  const to = at < 0 ? sheet.getLastRow() + 1 : at + 2;
+  needRows(sheet, to);
+  sheet.getRange(to, 1, 1, WEB_HEAD.length).setValues([[row[0], row[COL_NO - 1], Date.now(), ...parts]]);
   SpreadsheetApp.flush();
 }
 function webIndex(sheet) {
@@ -123,7 +127,8 @@ function webIndex(sheet) {
   return n > 0 ? sheet.getRange(2, 1, n, 3).getValues() : [];
 }
 
-function results(data) {
+// คืนคำตอบผิดพลาดถ้ารหัสไม่ผ่าน คืน null ถ้าผ่าน
+function denied(data) {
   const key = PropertiesService.getScriptProperties().getProperty('VIEW_KEY') || '';
   if (key.length < MIN_KEY) return { ok: false, error: 'no_key' };
   const cache = CacheService.getScriptCache();
@@ -133,6 +138,39 @@ function results(data) {
     cache.put('wrong', String(wrong + 1), 600);
     return { ok: false, error: 'wrong_key' };
   }
+  return null;
+}
+
+// ลบผลของหนึ่งคนออกจากทุกแผ่น สั่งซ้ำได้ แผ่นสรุปรายคนลบท้ายสุด ถ้าสะดุดกลางทางหน้าเว็บจะยังแสดงให้กดลบใหม่
+function remove(data) {
+  const no = denied(data);
+  if (no) return no;
+  if (typeof data.id !== 'string' || !/^[a-z0-9-]{6,40}$/.test(data.id)) return { ok: false, error: 'bad_request' };
+  removeRows(getSheet(TRIAL_SHEET, TRIAL_HEAD), data.id);
+  removeRows(getSheet(WEB_SHEET, WEB_HEAD), data.id);
+  removeRows(getSheet(PEOPLE_SHEET, PEOPLE_HEAD), data.id);
+  SpreadsheetApp.flush();
+  return { ok: true };
+}
+function removeRows(sheet, id) {
+  const n = sheet.getLastRow() - 1;
+  if (n < 1) return;
+  const ids = sheet.getRange(2, 1, n, 1).getValues().map((r) => r[0]);
+  const count = ids.filter((x) => x === id).length;
+  if (!count) return;
+  sheet.insertRowsAfter(sheet.getMaxRows(), count); // เติมแถวว่างท้ายแผ่น ให้จำนวนแถวเท่าเดิม
+  // ลบจากล่างขึ้นบนทีละช่วงที่ติดกัน เลขแถวที่เหลือจึงไม่เลื่อน
+  for (let i = n - 1; i >= 0; i--) {
+    if (ids[i] !== id) continue;
+    const end = i;
+    while (i > 0 && ids[i - 1] === id) i--;
+    sheet.deleteRows(i + 2, end - i + 1);
+  }
+}
+
+function results(data) {
+  const no = denied(data);
+  if (no) return no;
   // แสดงเฉพาะคนที่ยังมีแถวในแผ่นสรุปรายคน ลบแถวนั้นแล้วหน้าเว็บจะไม่แสดง
   const people = {};
   readRows(getSheet(PEOPLE_SHEET, PEOPLE_HEAD)).forEach((r) => { people[r[0]] = true; });
@@ -169,7 +207,13 @@ function readRows(sheet) {
   const n = sheet.getLastRow() - 1;
   return n > 0 ? sheet.getRange(2, 1, n, COL_STATUS).getValues() : [];
 }
+// แผ่นใหม่มี 1,000 แถว แต่ผล 36 คนต้องใช้ 1,081 แถว
+function needRows(sheet, last) {
+  const more = last - sheet.getMaxRows();
+  if (more > 0) sheet.insertRowsAfter(sheet.getMaxRows(), more);
+}
 function writeRows(sheet, at, rows) {
+  needRows(sheet, at + rows.length - 1);
   sheet.getRange(at, 1, rows.length, rows[0].length).setValues(rows.map((r) => r.map(clean)));
   SpreadsheetApp.flush();
 }

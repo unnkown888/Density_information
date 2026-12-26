@@ -87,7 +87,8 @@ label.check input { margin-top: 5px; width: 18px; height: 18px; flex: none; }
 .btn.danger { color: var(--bad); border-color: #efc2c2; }
 .btn.lg { font-size: 1.15rem; padding: 14px 36px; }
 .link { background: none; border: 0; font: inherit; cursor: pointer; color: var(--accent); padding: 0; }
-.link.danger { color: var(--bad); }
+.link.danger { color: var(--bad); margin-left: 16px; }
+.link:disabled { opacity: .6; cursor: default; }
 
 .steps { padding-left: 1.3em; display: grid; gap: 8px; }
 .question-big { font-size: 1.6rem; margin: .3em 0 .8em; }

@@ -91,13 +91,14 @@ window.addEventListener('beforeunload', (e) => { if (sending.size) { e.preventDe
 
 /* ---------------- หน้าผู้วิจัย: ดูผลจากทุกเครื่อง ---------------- */
 const LIVE_EVERY_MS = 10000;
-const live = { key: '', sessions: [], versions: {}, at: null, failed: false, dirty: false, timer: null };
+const live = { key: '', sessions: [], versions: {}, at: null, failed: false, dirty: false, timer: null, removals: 0 };
 // ออนไลน์ = ผลทุกเครื่องจากชีต | ไม่ได้ใส่รหัสดูผลออนไลน์ = เฉพาะผลในเครื่องนี้
 const viewSessions = () => (live.key ? live.sessions : loadDB().sessions);
 
 async function pullResults(key) {
+  const { removals } = live;
   const out = await postSheet({ action: 'results', key, have: live.versions }, 2);
-  if (!out.ok) return out;
+  if (!out.ok || removals !== live.removals) return out; // มีการลบระหว่างรอ คำตอบนี้จึงเก่าแล้ว
   if (!out.versions || !Array.isArray(out.changed)) return { ok: false, error: 'bad_request' };
   const fresh = out.changed.map((text) => { try { return cleanSession(JSON.parse(text)); } catch { return null; } }).filter(Boolean);
   const kept = live.sessions.filter((s) => s.sessionId in out.versions && !fresh.some((x) => x.sessionId === s.sessionId));
@@ -125,6 +126,23 @@ async function startLive(key) {
 function stopLive() {
   clearTimeout(live.timer);
   Object.assign(live, { key: '', sessions: [], versions: {}, at: null, failed: false, dirty: false, timer: null });
+}
+// ลบผลของหนึ่งคนออกจากชีตและจากเครื่องนี้ คืนข้อความผิดพลาด หรือค่าว่างถ้าลบได้
+async function removeResult(id) {
+  const { key } = live;
+  const out = await postSheet({ action: 'remove', key, id });
+  if (!out.ok) {
+    return { bad_request: 'Apps Script ยังเป็นโค้ดเก่า กรุณาอัปเดต Code.gs แล้วเผยแพร่เวอร์ชันใหม่', wrong_key: 'รหัสดูผลถูกเปลี่ยนแล้ว กรุณาเข้าสู่ระบบใหม่',
+      locked: 'มีการใส่รหัสผิดหลายครั้ง กรุณารอ 10 นาทีแล้วลองใหม่' }[out.error] ?? 'เชื่อมต่อ Google Sheets ไม่ได้ กรุณาเช็กอินเทอร์เน็ตแล้วลองอีกครั้ง';
+  }
+  const db = loadDB();
+  if (db.sessions.some((s) => s.sessionId === id)) saveDB({ ...db, sessions: db.sessions.filter((s) => s.sessionId !== id) });
+  if (live.key === key) {
+    live.removals += 1;
+    live.sessions = live.sessions.filter((s) => s.sessionId !== id);
+    delete live.versions[id];
+  }
+  return '';
 }
 async function liveTick() {
   const { key } = live;
