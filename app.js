@@ -160,6 +160,7 @@ function renderStart() {
   run = null;
   adminState.loggedIn = false; // กลับหน้าแรก = ออกจากระบบ ให้คนถัดไปใช้เครื่องได้
   const db = loadDB();
+  const unsent = unsentSessions();
   setScreen(`
   <section class="card narrow">
     <p class="eyebrow">โครงงานวิจัย</p>
@@ -187,7 +188,7 @@ function renderStart() {
       </div>
       <label class="check">
         <input type="checkbox" name="consent" required>
-        ฉันยินยอมเข้าร่วมการทดลอง และยินยอมให้บันทึกชื่อจริงและผลการทดลองเพื่อใช้ในการวิเคราะห์ของโครงงานนี้
+        ฉันยินยอมเข้าร่วมการทดลอง และยินยอมให้บันทึกชื่อจริงและผลการทดลอง${ONLINE ? 'ทางออนไลน์ใน Google Sheets ของทีมวิจัย ' : ''}เพื่อใช้ในการวิเคราะห์ของโครงงานนี้
       </label>
 
       <p class="error" id="start-error" role="alert" hidden></p>
@@ -196,34 +197,51 @@ function renderStart() {
         <button type="button" class="btn ghost" data-action="login">เข้าสู่ระบบทีมวิจัย</button>
       </div>
     </form>
+    ${unsent.length ? '<div id="send-status" class="send" role="status"></div>' : ''}
     <p class="muted small">ผลที่บันทึกแล้วในเครื่องนี้: ${db.sessions.length} คน</p>
   </section>`);
+  if (unsent.length) sendAndShow(unsent.map((s) => s.sessionId));
 
   const noInput = document.querySelector('#start-form [name=no]');
   noInput.addEventListener('input', () => {
     noInput.setCustomValidity('');
     if (!noInput.validity.valid) noInput.setCustomValidity(`เลขที่ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง ${PLANNED_PARTICIPANTS}`);
   });
-  document.getElementById('start-form').addEventListener('submit', (e) => {
+  document.getElementById('start-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    const button = e.target.querySelector('[type=submit]');
+    if (button.disabled) return;
+    const box = document.getElementById('start-error');
+    const fail = (text) => { box.textContent = text; box.hidden = false; button.disabled = false; button.textContent = 'เริ่มการทดลอง'; };
+    box.hidden = true;
     const f = new FormData(e.target);
     const no = parseInt(f.get('no'), 10);
     // เลขที่ซ้ำไม่ได้ ยกเว้นครั้งก่อนเปิดค้างไว้โดยยังไม่ได้ตอบสักข้อ
     const db2 = loadDB();
     if (db2.sessions.some((x) => Number(x.participantNo) === no && x.trials.length)) {
-      const box = document.getElementById('start-error');
-      box.textContent = `เลขที่ ${no} มีผลบันทึกในเครื่องนี้แล้ว กรุณาตรวจเลขที่ หรือแจ้งผู้วิจัย`;
-      box.hidden = false;
+      fail(`เลขที่ ${no} มีผลบันทึกในเครื่องนี้แล้ว กรุณาตรวจเลขที่ หรือแจ้งผู้วิจัย`);
       return;
     }
-    db2.sessions = db2.sessions.filter((x) => Number(x.participantNo) !== no);
-    saveDB(db2);
-    startRun({
+    const fresh = newSession({
       name: String(f.get('name')).trim(),
       participantNo: no,
       age: f.get('age') ? Number(f.get('age')) : null,
       gender: f.get('gender') || '',
     }, loadSettings());
+    if (ONLINE) {
+      button.disabled = true;
+      button.textContent = 'กำลังตรวจเลขที่…';
+      const out = await reserveNumber(fresh.session);
+      if (!button.isConnected) return; // ออกจากหน้านี้ไปแล้วระหว่างรอ
+      if (!out.ok) {
+        fail(out.error === 'taken' ? `เลขที่ ${no} มีคนใช้แล้ว กรุณาตรวจเลขที่ หรือแจ้งผู้วิจัย` : 'เชื่อมต่อระบบเก็บผลไม่ได้ กรุณาเช็กอินเทอร์เน็ตแล้วกดเริ่มอีกครั้ง');
+        return;
+      }
+    }
+    const db3 = loadDB();
+    db3.sessions = db3.sessions.filter((x) => Number(x.participantNo) !== no);
+    saveDB(db3);
+    startRun(fresh);
   });
 }
 
@@ -233,7 +251,7 @@ function deviceType() {
   return Math.min(window.screen.width, window.screen.height) < 600 ? 'phone' : 'tablet';
 }
 
-function startRun(participant, settings) {
+function newSession(participant, settings) {
   const plan = buildPlan(participant.participantNo, settings);
   const session = {
     sessionId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
@@ -253,7 +271,12 @@ function startRun(participant, settings) {
     trials: [],
     rests: [], // เวลาพักจริงระหว่างชุด แยกจากเวลาตอบ
     events: [], // การออกจากหน้าและข้อผิดพลาด
+    online: ONLINE, // ต้องส่งเข้า Google Sheets เมื่อทำครบ
   };
+  return { session, plan, settings };
+}
+
+function startRun({ session, plan, settings }) {
   run = { session, plan, settings, phase: 'practice', idx: 0 };
   persistThen(renderInstructions);
 }
@@ -575,7 +598,7 @@ function renderFinal() {
   setScreen(`
   <section class="card mid center">
     <h1>ขอบคุณที่เข้าร่วมการทดลอง</h1>
-    <p class="lead ok">✓ บันทึกผลเรียบร้อยแล้ว</p>
+    ${s.online ? '<div id="send-status" class="send" role="status"></div>' : '<p class="lead ok">✓ บันทึกผลเรียบร้อยแล้ว</p>'}
     <div class="table-wrap"><table class="num">
       <thead><tr><th>ระดับความหนาแน่น</th><th>ตอบถูก</th><th>ตอบผิด</th><th>ความแม่นยำ</th><th>เวลารวม (วินาที)</th><th>เวลาเฉลี่ยต่อข้อ (วินาที)</th></tr></thead>
       <tbody>${stats.map((x) => `<tr><td><b>${DENSITY_LEVELS[x.lv].label}</b></td><td>${x.correct}/${x.n}</td><td>${x.wrong}</td>
@@ -588,6 +611,7 @@ function renderFinal() {
     </div>
   </section>`);
   run = null;
+  if (s.online) sendAndShow([s.sessionId]);
 }
 
 /* ---------------- กันการโกงระหว่างทำข้อ ---------------- */
@@ -647,6 +671,7 @@ const flowActions = {
 const pageActions = {
   home: () => { exitFullscreen(); renderStart(); },
   login: () => renderLogin(),
+  resend: () => sendAndShow(unsentSessions().map((s) => s.sessionId)),
   'retry-save': () => persistThen(run.retry),
   'save-file': () => download(`density_${participantCode(run.session.participantNo)}.json`, JSON.stringify({ sessions: [run.session] }, null, 2), 'application/json'),
 };

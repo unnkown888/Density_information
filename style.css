@@ -149,6 +149,8 @@ td { font-variant-numeric: tabular-nums; }
 
 .tag { white-space: nowrap; }
 .error { color: var(--bad); font-weight: 600; margin: 0; }
+.send { margin: 16px 0; font-weight: 600; }
+.send .btn { margin-top: 10px; }
 .rest { font-variant-numeric: tabular-nums; margin-top: 24px; }
 .stats.wrap { flex-wrap: wrap; }
 .stats.left { justify-content: flex-start; margin-bottom: 20px; }
