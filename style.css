@@ -18,6 +18,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; } /* กันมือถือขยายตัวอักษรเองตอนหมุนจอ */
 body {
   font-family: 'Sarabun', 'Noto Sans Thai', 'Leelawadee UI', Tahoma, sans-serif;
   background: var(--bg);
@@ -178,20 +179,21 @@ td { font-variant-numeric: tabular-nums; }
 .tip[hidden] { display: none; }
 
 /* ---------- หน้าทำข้อบนจอเล็ก (ค่าความสูงและตัวอักษรคำนวณใน fitLayout) ---------- */
-.compact #app:has(.trial) { padding: 8px; }
-.compact .trial { width: 100%; }
+.compact #app:has(.trial) { padding: 8px; min-height: 0; }
+.compact .trial { width: 100%; max-width: var(--passage-w); }
 .compact .trial-head { margin-bottom: 6px; }
 .compact .passage { padding: 10px 12px; line-height: 1.55; margin-bottom: 8px; }
 .compact .qbox { min-height: var(--qbox-h, 0); padding: 8px 12px; margin-bottom: 8px; }
 .compact .options { gap: 8px; min-height: var(--options-h, 0); align-content: start; }
-.compact .opt { font-size: 1rem; padding: 4px 6px; min-height: 44px; line-height: 1.3; touch-action: manipulation; }
+.compact .opt { font-size: max(1rem, calc(var(--passage-font, 20px) * .85)); padding: 4px 6px; min-height: 44px; line-height: 1.3; touch-action: manipulation; }
 
-/* มือถือแนวนอนเตี้ยเกินกว่าจะแสดงบทความครบ */
-@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
-  body::after {
-    content: 'กรุณาหมุนโทรศัพท์เป็นแนวตั้ง'; position: fixed; inset: 0; z-index: 10;
-    display: grid; place-items: center; background: var(--bg); font-size: 1.3rem; font-weight: 600;
-  }
+/* จอเตี้ย เช่น โทรศัพท์แนวนอน: ลดส่วนอื่นเพื่อเหลือที่ให้บทความ */
+@media (max-height: 480px) {
+  .compact .trial-head { margin-bottom: 4px; }
+  .compact .pill { font-size: .8rem; padding: 1px 10px; }
+  .compact .qbox { padding: 4px 12px; margin-bottom: 6px; }
+  .compact .passage { padding: 6px 12px; margin-bottom: 6px; }
+  .compact .options { grid-template-columns: repeat(4, 1fr); }
 }
 
 @media (max-width: 720px) {

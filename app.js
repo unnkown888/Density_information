@@ -9,7 +9,7 @@ const DB_KEY = 'density_experiment_db_v7';
 const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5', 'density_experiment_db_v6'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
-const PLANNED_PARTICIPANTS = 36;
+const PLANNED_PARTICIPANTS = 36; // ตารางที่ 3.2: 6 ลำดับ × 6 คน เลขที่จึงใช้ได้ 1–36
 const REST_MS = 30000; // เวลาพักระหว่างชุด ไม่รวมในเวลาตอบ
 const BUTTON_DELAY_MS = 3000; // ปุ่มเริ่มข้อฝึกหัดและปุ่มข้ามการพักกดได้หลังจากนี้
 const CLICK_GUARD_MS = 300; // ไม่รับคลิกทันทีหลังเปลี่ยนหน้า กันดับเบิลคลิกข้ามหน้า
@@ -173,7 +173,7 @@ function renderStart() {
           <input name="name" required maxlength="100" pattern=".*\\S.*" title="กรุณากรอกชื่อจริง" placeholder="ชื่อและนามสกุล">
         </label>
         <label><span>เลขที่ <span class="req">*</span></span>
-          <input name="no" type="number" min="1" step="1" required placeholder="เช่น 12">
+          <input name="no" type="number" inputmode="numeric" min="1" max="${PLANNED_PARTICIPANTS}" step="1" required placeholder="1–${PLANNED_PARTICIPANTS}">
         </label>
         <label>อายุ (ปี)
           <input name="age" type="number" min="5" max="100" placeholder="เช่น 16">
@@ -199,6 +199,11 @@ function renderStart() {
     <p class="muted small">ผลที่บันทึกแล้วในเครื่องนี้: ${db.sessions.length} คน</p>
   </section>`);
 
+  const noInput = document.querySelector('#start-form [name=no]');
+  noInput.addEventListener('input', () => {
+    noInput.setCustomValidity('');
+    if (!noInput.validity.valid) noInput.setCustomValidity(`เลขที่ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง ${PLANNED_PARTICIPANTS}`);
+  });
   document.getElementById('start-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -266,7 +271,7 @@ function renderInstructions() {
       <li>ห้ามใช้ฟังก์ชันค้นหาของเบราว์เซอร์ (Ctrl+F) และห้ามสลับไปหน้าต่างหรือแอปอื่นระหว่างทำ</li>
       <li>เมื่อจบแต่ละชุดจะมีเวลาพัก <b>30 วินาที</b> ซึ่งไม่นับรวมในเวลาตอบ และกดข้ามได้ถ้าพร้อมก่อน</li>
     </ol>
-    <p class="muted">${deviceType() === 'phone' ? 'กรุณาถือโทรศัพท์แนวตั้งตลอดการทดลอง และปิดการแจ้งเตือนชั่วคราว' : 'เมื่อกดเริ่ม ระบบจะเปิดเต็มจอให้ กรุณาอย่าออกจากโหมดเต็มจอจนกว่าจะจบ'}</p>
+    <p class="muted">${deviceType() === 'phone' ? 'หน้าจอจะปรับให้พอดีเอง กรุณาถือโทรศัพท์แนวเดิมตลอดการทดลอง และปิดการแจ้งเตือนชั่วคราว' : 'เมื่อกดเริ่ม ระบบจะเปิดเต็มจอให้ กรุณาอย่าออกจากโหมดเต็มจอจนกว่าจะจบ'}</p>
     <div class="actions">
       <button class="btn primary charge" id="begin-btn" data-action="begin" style="--charge: ${BUTTON_DELAY_MS}ms" disabled></button>
     </div>
@@ -413,13 +418,17 @@ const trialHtml = (item, passage, label, timer) => `
   </section>`;
 
 /* จอเล็ก (มือถือ/แท็บเล็ต): หากรอบและขนาดตัวอักษรที่ใหญ่ที่สุดที่ทุกบทความแสดงครบ แล้วใช้ค่าเดียวกันทุกข้อทุกระดับ
-   จอกว้างตั้งแต่ COMPACT_BELOW ขึ้นไปใช้กรอบ 1000×380 ตัวอักษร 20px ตาม style.css */
+   จอที่กว้างและสูงพอใช้กรอบ 1000×380 ตัวอักษร 20px ตาม style.css */
 const COMPACT_BELOW = 1032;
+const COMPACT_BELOW_HEIGHT = 640;
 const FONT_MAX = 20;
-const FONT_MIN = 13;
+const FONT_MAX_TABLET = 30; // จอใหญ่แต่ไม่ถึงขนาดคอมพิวเตอร์ ขยายตัวอักษรให้เต็มกรอบ
+const FONT_MIN = 11;
+const PASSAGE_MIN_H = 100;
 function fitLayout() {
   const root = document.documentElement;
-  const compact = window.innerWidth < COMPACT_BELOW;
+  const compact = window.innerWidth < COMPACT_BELOW || window.innerHeight < COMPACT_BELOW_HEIGHT;
+  const fontMax = Math.min(window.innerWidth, window.innerHeight) >= 600 && window.innerWidth < COMPACT_BELOW ? FONT_MAX_TABLET : FONT_MAX;
   root.classList.toggle('compact', compact);
   ['--passage-h', '--passage-font', '--qbox-h', '--options-h'].forEach((k) => root.style.removeProperty(k));
   if (compact) {
@@ -431,7 +440,7 @@ function fitLayout() {
     const p = box.querySelector('p');
     const longest = TOPICS.map((x) => x.passages.high);
     // ลองจากตัวอักษรใหญ่ไปเล็ก คำถามใหญ่กว่าบทความ 1.2 เท่าเสมอ (style.css) จึงต้องวัดความสูงใหม่ทุกขนาด
-    for (let font = FONT_MAX; font >= FONT_MIN; font -= 0.5) {
+    for (let font = fontMax; font >= FONT_MIN; font -= 0.5) {
       root.style.setProperty('--passage-font', `${font}px`);
       root.style.removeProperty('--qbox-h');
       root.style.removeProperty('--options-h');
@@ -447,28 +456,34 @@ function fitLayout() {
       root.style.setProperty('--qbox-h', `${qh}px`);
       root.style.setProperty('--options-h', `${oh}px`);
       const used = box.getBoundingClientRect().top + window.scrollY + parseFloat(getComputedStyle(box).marginBottom) + oh + 8;
-      root.style.setProperty('--passage-h', `${Math.max(220, Math.floor(window.innerHeight - used))}px`);
+      root.style.setProperty('--passage-h', `${Math.max(PASSAGE_MIN_H, Math.floor(window.innerHeight - used))}px`);
       if (longest.every((text) => { p.textContent = text; return box.scrollHeight <= box.clientHeight; })) break;
     }
   }
   run.layout = { width: window.innerWidth, height: window.innerHeight };
 }
 
-function renderTrial() {
-  const t = currentList()[run.idx];
-  // คำนวณครั้งเดียวต่อคน คำนวณใหม่เฉพาะเมื่อความกว้างจอเปลี่ยนหรือจอเตี้ยลง
-  if (!run.layout || run.layout.width !== window.innerWidth || window.innerHeight < run.layout.height) fitLayout();
-  setScreen(trialHtml(t.item, t.passage, progressLabel(), run.settings.showTimer));
+// คำนวณครั้งเดียวต่อคน คำนวณใหม่เฉพาะเมื่อความกว้างจอเปลี่ยนหรือจอเตี้ยลง
+const layoutStale = () => !run.layout || run.layout.width !== window.innerWidth || window.innerHeight < run.layout.height;
 
-  run.answered = false;
-  run.hidden = false;
-  run.scriptError = false;
+function recordFrame() {
   const box = document.getElementById('passage');
   // บทความ คำถาม และตัวเลือกแสดงครบในหน้าจอโดยไม่ต้องเลื่อนหรือไม่
   const area = document.querySelector('.trial').getBoundingClientRect();
   run.fullyVisible = box.scrollHeight <= box.clientHeight && area.bottom <= window.innerHeight && area.right <= window.innerWidth;
   const frame = box.getBoundingClientRect();
   run.frame = { fontPx: parseFloat(getComputedStyle(box).fontSize), width: Math.round(frame.width), height: Math.round(frame.height) };
+}
+
+function renderTrial() {
+  const t = currentList()[run.idx];
+  if (layoutStale()) fitLayout();
+  setScreen(trialHtml(t.item, t.passage, progressLabel(), run.settings.showTimer));
+
+  run.answered = false;
+  run.hidden = false;
+  run.scriptError = false;
+  recordFrame();
   startTrialGuards();
   // เริ่มจับเวลาหลังจากเบราว์เซอร์วาดข้อความขึ้นจอแล้ว
   const current = run;
@@ -476,8 +491,7 @@ function renderTrial() {
     if (run !== current || run.answered) return;
     run.t0 = performance.now();
     if (run.settings.showTimer) {
-      const el = document.getElementById('timer');
-      run.timerId = setInterval(() => { if (el) el.textContent = `${fmtSec(performance.now() - run.t0)} วินาที`; }, 50);
+      run.timerId = setInterval(() => { const el = document.getElementById('timer'); if (el) el.textContent = `${fmtSec(performance.now() - run.t0)} วินาที`; }, 50);
     }
   }));
 }
@@ -592,16 +606,27 @@ function markLeft() {
 }
 function onVisibility() { if (document.hidden) markLeft(); }
 function onBlur() { markLeft(); }
-const phoneLandscape = window.matchMedia('(pointer: coarse) and (orientation: landscape) and (max-height: 500px)');
-function onRotate() { if (phoneLandscape.matches) markLeft(); } // หมุนแนวนอน = มองไม่เห็นข้อ
+const touchLandscape = window.matchMedia('(pointer: coarse) and (orientation: landscape)');
+function onRotate() { markLeft(); } // หมุนจอระหว่างตอบ = ตำแหน่งข้อความเปลี่ยน ไม่ใช้เวลาของข้อนี้
+// ขนาดจอเปลี่ยนระหว่างตอบ: จัดหน้าใหม่ให้พอดีโดยไม่เริ่มจับเวลาใหม่
+function onResize() {
+  if (!run || run.answered || !document.querySelector('.trial') || !layoutStale()) return;
+  const t = currentList()[run.idx];
+  fitLayout();
+  app.innerHTML = trialHtml(t.item, t.passage, progressLabel(), run.settings.showTimer);
+  window.scrollTo(0, 0);
+  recordFrame();
+}
 function startTrialGuards() {
-  phoneLandscape.addEventListener('change', onRotate);
+  touchLandscape.addEventListener('change', onRotate);
+  window.addEventListener('resize', onResize);
   document.addEventListener('keydown', onKeydown);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('blur', onBlur);
 }
 function stopTrialGuards() {
-  phoneLandscape.removeEventListener('change', onRotate);
+  touchLandscape.removeEventListener('change', onRotate);
+  window.removeEventListener('resize', onResize);
   document.removeEventListener('keydown', onKeydown);
   document.removeEventListener('visibilitychange', onVisibility);
   window.removeEventListener('blur', onBlur);
