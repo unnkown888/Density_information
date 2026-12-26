@@ -158,6 +158,7 @@ function setScreen(html) {
 function renderStart() {
   stopTrialGuards();
   run = null;
+  stopLive();
   adminState.loggedIn = false; // กลับหน้าแรก = ออกจากระบบ ให้คนถัดไปใช้เครื่องได้
   const db = loadDB();
   const unsent = unsentSessions();
@@ -351,6 +352,7 @@ function renderBlockIntro(t) {
 
 /* สรุปผลของชุดที่เพิ่งจบ + พัก 30 วินาที */
 function renderRest(next) {
+  sendProgress(run.session);
   const level = run.plan.order[next.block - 2];
   const st = sectionStats(sectionTrials(run.session, level));
   setScreen(`

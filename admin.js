@@ -2,7 +2,8 @@
  * หน้าผู้วิจัย: ผู้เข้าร่วม / รายละเอียดรายคน / วิเคราะห์ผล / ส่งออกข้อมูล
  * ===================================================================== */
 
-// บัญชีเดียวใช้ร่วมกันทั้งทีม เว็บนี้ไม่มีเซิร์ฟเวอร์ รหัสจึงอยู่ในไฟล์นี้
+// บัญชีเดียวใช้ร่วมกันทั้งทีม รหัสในไฟล์นี้เปิดดูได้เฉพาะผลในเครื่องที่ใช้อยู่
+// ผลจากทุกเครื่องต้องใช้รหัส VIEW_KEY ที่เก็บใน Apps Script (ดู google-sheets/วิธีตั้งค่า.md)
 // กันผู้เข้าร่วมเปิดดูหรือกดเปลี่ยนค่าได้ แต่กันคนที่เปิดดูโค้ดไม่ได้
 const RESEARCHER = { user: 'user888', pass: '1234' };
 const adminState = { loggedIn: false, analysisId: '', exportLevel: '' };
@@ -10,7 +11,7 @@ const DEVICE_LABELS = { computer: 'คอมพิวเตอร์', tablet: '
 const bySessionNo = (a, b) => a.participantNo - b.participantNo;
 const orderText = (s) => s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ');
 const allRows = (s) => s.order.flatMap((lv) => sectionTrials(s, lv));
-const findSession = (id) => loadDB().sessions.find((s) => s.sessionId === id);
+const findSession = (id) => viewSessions().find((s) => s.sessionId === id);
 const secText = (x) => fmtNum(x, 2);
 
 function sessionTags(s) {
@@ -22,8 +23,29 @@ function sessionTags(s) {
     ${small ? '<span class="tag warn" title="มีข้อที่บทความหรือตัวเลือกแสดงไม่ครบจอโดยไม่ต้องเลื่อน">จอเล็กเกินไป</span>' : ''}`;
 }
 
+// วาดหน้าปัจจุบันใหม่เมื่อมีผลเข้ามา โดยคงคำค้นและตำแหน่งที่เลื่อนไว้ คืน false ถ้ายังไม่ควรวาดตอนนี้
+function refreshAdmin() {
+  const draw = { admin: renderAdmin, analysis: renderAnalysis, export: renderExport, detail: () => renderDetail(adminState.detailId) }[adminState.view];
+  if (!adminState.loggedIn || !draw) return true;
+  if (document.activeElement?.tagName === 'SELECT') return false; // กำลังเลือกรายการอยู่
+  const box = document.getElementById('search');
+  const typed = box?.value ?? '';
+  const focused = box && document.activeElement === box;
+  const y = window.scrollY;
+  draw();
+  const next = document.getElementById('search');
+  if (next && (typed || focused)) {
+    next.value = typed;
+    next.dispatchEvent(new Event('input'));
+    if (focused) next.focus();
+  }
+  window.scrollTo(0, y);
+  return true;
+}
+
 function adminScreen(tab, body) {
   stopTrialGuards();
+  adminState.view = tab;
   const tabs = [['admin', 'ผู้เข้าร่วม'], ['analysis', 'วิเคราะห์ผล'], ['export', 'ส่งออกข้อมูล'], ['settings', 'ตั้งค่าการทดลอง']];
   setScreen(`
   <section class="card wide">
@@ -32,6 +54,7 @@ function adminScreen(tab, body) {
       <button class="btn ghost" data-action="home">ออกจากระบบ</button>
     </div>
     <nav class="tabs">${tabs.map(([a, label]) => `<button data-action="${a}" ${a === tab ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
+    <p class="small" id="live-status" role="status">${liveText()}</p>
     ${body}
   </section>`);
 }
@@ -53,15 +76,32 @@ function renderLogin() {
   </section>`);
   const form = document.getElementById('login-form');
   form.elements.user.focus();
-  form.addEventListener('submit', (e) => {
+  form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const { user, pass } = form.elements;
-    if (user.value.trim() === RESEARCHER.user && pass.value === RESEARCHER.pass) {
+    const button = form.querySelector('[type=submit]');
+    if (button.disabled) return;
+    const error = document.getElementById('login-error');
+    error.hidden = true;
+    let problem = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
+    if (user.value.trim() === RESEARCHER.user) {
+      if (pass.value === RESEARCHER.pass) problem = '';
+      else if (ONLINE) {
+        button.disabled = true;
+        button.textContent = 'กำลังดึงผล…';
+        problem = await startLive(pass.value);
+        if (!form.isConnected) { stopLive(); return; } // กลับหน้าแรกไประหว่างรอ
+        button.disabled = false;
+        button.textContent = 'เข้าสู่ระบบ';
+      }
+    }
+    if (!problem) {
       adminState.loggedIn = true;
       renderAdmin();
       return;
     }
-    document.getElementById('login-error').hidden = false;
+    error.textContent = problem;
+    error.hidden = false;
     pass.value = '';
     pass.focus();
   });
@@ -101,7 +141,7 @@ function renderSettings() {
 
 /* ---------------- ผู้เข้าร่วม ---------------- */
 function renderAdmin() {
-  const sessions = loadDB().sessions.slice().sort(bySessionNo);
+  const sessions = viewSessions().slice().sort(bySessionNo);
   const done = sessions.filter((s) => s.completed).length;
   const legacy = LEGACY_DB_KEYS.some((k) => localStorage.getItem(k) !== null);
   adminScreen('admin', `
@@ -128,16 +168,16 @@ function renderAdmin() {
           ${LEVEL_KEYS.map((lv) => { const st = sectionStats(sectionTrials(s, lv)); return `<td>${st.answered ? `${st.correct}/${st.n}` : '–'}</td><td>${secText(st.mean)}</td>`; }).join('')}
           <td>${sessionTags(s)}</td>
           <td><button class="link" data-action="detail" data-id="${esc(s.sessionId)}">รายละเอียด</button>
-            &nbsp;<button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button></td>
+            ${live.key ? '' : `&nbsp;<button class="link danger" data-action="delete" data-id="${esc(s.sessionId)}">ลบ</button>`}</td>
         </tr>`).join('')}
         <tr id="no-people" ${sessions.length ? 'hidden' : ''}><td colspan="11" class="muted center">${sessions.length ? 'ไม่พบผู้เข้าร่วมที่ค้นหา' : 'ยังไม่มีข้อมูล'}</td></tr>
       </tbody>
     </table>
     </div>
-    <div class="actions wrap top">
+    ${live.key ? '<p class="muted small">ถ้าต้องการลบผลของใคร ให้ลบแถวของคนนั้นในแผ่น “สรุปรายคน” ของ Google Sheets</p>' : `<div class="actions wrap top">
       ${legacy ? '<button class="btn danger" data-action="legacy-clear">ลบผลชุดเดิม</button>' : ''}
       <button class="btn danger" data-action="clear">ลบข้อมูลทั้งหมด</button>
-    </div>`);
+    </div>`}`);
 
   document.getElementById('search').addEventListener('input', (e) => {
     const q = e.target.value.trim().toLowerCase();
@@ -157,7 +197,7 @@ function renderDetail(id) {
   const rests = s.rests ?? [];
   const events = s.events ?? [];
   const eventNames = { left_page: 'ออกนอกหน้า', page_closed: 'ปิดหรือรีเฟรชหน้า', script_error: 'ระบบเกิดข้อผิดพลาด' };
-  return adminScreen('admin', `
+  adminScreen('admin', `
     <p><button class="link" data-action="admin">← รายชื่อผู้เข้าร่วม</button></p>
     <h2>${participantCode(s.participantNo)} · ${esc(s.name)} ${sessionTags(s)}</h2>
     <dl class="facts">
@@ -185,6 +225,8 @@ function renderDetail(id) {
         <td>${STATUS_LABELS[t.status]}${t.status === 'error' ? ` (${esc(REASON_LABELS[t.statusReason] ?? t.statusReason)})` : ''}</td></tr>`).join('')}</tbody>
     </table></div>`).join('')}
     ${events.length ? `<h2>เหตุการณ์ระหว่างทดลอง</h2><ul>${events.map((x) => `<li>${fmtDate(x.at)} · ข้อที่ ${esc(x.trial)} จาก 30 · ${esc(eventNames[x.type] ?? x.type)}${x.detail ? ` (${esc(x.detail)})` : ''}</li>`).join('')}</ul>` : ''}`);
+  adminState.view = 'detail';
+  adminState.detailId = id;
 }
 
 /* ---------------- วิเคราะห์ผล ---------------- */
@@ -253,7 +295,7 @@ function overallStats(sessions, lv) {
 }
 
 function renderAnalysis() {
-  const sessions = loadDB().sessions.slice().sort(bySessionNo);
+  const sessions = viewSessions().slice().sort(bySessionNo);
   const done = sessions.filter((s) => s.completed);
   const one = sessions.find((s) => s.sessionId === adminState.analysisId);
   const ms = (x, d = 2) => `${fmtNum(x.mean, d)} <span class="muted">(${fmtNum(x.sd, d)})</span>`;
@@ -315,7 +357,7 @@ function dataIssues(sessions) {
 }
 
 function renderExport() {
-  const { sessions } = loadDB();
+  const sessions = viewSessions();
   const issues = dataIssues(sessions);
   adminScreen('export', `
     <h2>ตรวจความครบถ้วน</h2>
@@ -331,14 +373,13 @@ function renderExport() {
       <button class="btn" data-action="csv-summary">สรุปรายบุคคล (1 คน 1 แถว)</button>
     </div>
     <h2>สำรองและรวมข้อมูล (JSON)</h2>
-    <p class="muted small">ไฟล์สำรอง<b>มีชื่อจริง</b> เก็บไว้เฉพาะทีมวิจัย ข้อมูลอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ควรสำรองเป็นระยะ
-    หากทดลองหลายเครื่อง ให้สำรองจากแต่ละเครื่องแล้วนำเข้ารวมที่เครื่องเดียว</p>
+    <p class="muted small">ไฟล์สำรอง<b>มีชื่อจริง</b> เก็บไว้เฉพาะทีมวิจัย ${live.key ? 'ไฟล์นี้รวมผลจากทุกเครื่อง' : 'ข้อมูลอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ควรสำรองเป็นระยะ\n    หากทดลองหลายเครื่อง ให้สำรองจากแต่ละเครื่องแล้วนำเข้ารวมที่เครื่องเดียว'}</p>
     <div class="actions wrap">
       <button class="btn" data-action="json-export">สำรองข้อมูล (JSON)</button>
-      <label class="btn">นำเข้า JSON<input type="file" accept=".json,application/json" id="import-file" hidden></label>
+      ${live.key ? '' : '<label class="btn">นำเข้า JSON<input type="file" accept=".json,application/json" id="import-file" hidden></label>'}
     </div>`);
   document.getElementById('export-level').addEventListener('change', (e) => { adminState.exportLevel = e.target.value; });
-  document.getElementById('import-file').addEventListener('change', importJSON);
+  document.getElementById('import-file')?.addEventListener('change', importJSON);
 }
 
 function download(filename, content, type) {
@@ -365,7 +406,7 @@ const num = (x, d = 3) => (Number.isFinite(x) ? x.toFixed(d) : '');
 const bit = (x) => (x == null ? '' : x ? 1 : 0);
 
 function saveCSV(name, header, makeRows) {
-  const sessions = loadDB().sessions.slice().sort(bySessionNo);
+  const sessions = viewSessions().slice().sort(bySessionNo);
   const issues = dataIssues(sessions);
   if (issues.length && !confirm(`ข้อมูลยังไม่ครบถ้วน:\n- ${issues.join('\n- ')}\n\nต้องการส่งออกต่อหรือไม่?`)) return;
   download(`density_${name}_${stamp()}.csv`, toCSV([header, ...sessions.flatMap(makeRows)]), 'text/csv;charset=utf-8');
@@ -440,7 +481,7 @@ const adminActions = {
   'csv-trials': () => exportTrialsCSV(),
   'csv-sections': () => exportSectionsCSV(),
   'csv-summary': () => exportSummaryCSV(),
-  'json-export': () => download(`density_backup_${stamp()}.json`, JSON.stringify(loadDB(), null, 2), 'application/json'),
+  'json-export': () => download(`density_backup_${stamp()}.json`, JSON.stringify({ sessions: viewSessions() }, null, 2), 'application/json'),
   'legacy-clear': () => {
     if (confirm('ลบผลจากเนื้อหาชุดก่อนหน้าทั้งหมดในเครื่องนี้? ลบแล้วกู้คืนไม่ได้ ผลของชุดปัจจุบันจะไม่ถูกลบ')) {
       LEGACY_DB_KEYS.forEach((k) => localStorage.removeItem(k)); renderAdmin();

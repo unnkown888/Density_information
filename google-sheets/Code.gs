@@ -2,16 +2,24 @@
  * รับผลการทดลองจากหน้าเว็บมาเก็บใน Google Sheets ไฟล์นี้
  * วิธีตั้งค่าอยู่ใน google-sheets/วิธีตั้งค่า.md
  *
- * หน้าเว็บส่งมา 2 แบบ
+ * หน้าเว็บส่งมา 4 แบบ
  *  - reserve : จองเลขที่ตอนกดเริ่ม กันเลขซ้ำข้ามเครื่อง
+ *  - progress: ส่งผลเท่าที่ทำแล้วช่วงพักระหว่างชุด
  *  - finish  : ส่งผลทั้งหมดเมื่อทำครบ 30 ข้อ
- * สคริปต์นี้รับข้อมูลอย่างเดียว ไม่มีคำสั่งให้คนนอกอ่านผลในชีต
+ *  - results : หน้าผู้วิจัยขอดูผลทุกคน ต้องมีรหัสตรงกับ VIEW_KEY
+ *
+ * ตั้ง VIEW_KEY ที่ การตั้งค่าโปรเจ็กต์ → คุณสมบัติของสคริปต์ (อย่าพิมพ์รหัสลงในไฟล์นี้)
  * ===================================================================== */
 
 const MAX_NO = 36;
 const TRIALS = 30;
 const PEOPLE_SHEET = 'สรุปรายคน';
 const TRIAL_SHEET = 'รายข้อ';
+const WEB_SHEET = 'ข้อมูลหน้าเว็บ'; // ผลฉบับเต็มสำหรับหน้าผู้วิจัย ไม่ต้องแก้ไขเอง
+const WEB_HEAD = ['session_id', 'เลขที่', 'อัปเดต', 'ส่วนที่ 1', 'ส่วนที่ 2', 'ส่วนที่ 3'];
+const CHUNK = 45000; // หนึ่งช่องของชีตเก็บได้ไม่เกิน 50,000 ตัวอักษร
+const MIN_KEY = 8;
+const MAX_WRONG = 20; // ใส่รหัสผิดเกินนี้ใน 10 นาที จะพักการตรวจรหัส
 const DOING = 'กำลังทำ';
 const DONE = 'ครบ';
 
@@ -26,16 +34,24 @@ const COL_STATUS = 6;
 function doGet() { return reply({ ok: true, message: 'พร้อมรับผลการทดลอง' }); }
 
 function doPost(e) {
-  const lock = LockService.getScriptLock();
   try {
-    lock.waitLock(20000); // คนส่งพร้อมกันให้เข้าทีละคน
     const data = JSON.parse(e.postData.contents);
-    if (data.action === 'reserve') return reply(reserve(data));
-    if (data.action === 'finish') return reply(finish(data));
-    return reply({ ok: false, error: 'bad_request' });
+    if (data.action === 'results') return reply(results(data)); // อ่านอย่างเดียว ไม่ต้องต่อคิวกับผู้เข้าร่วม
+    return write(data);
   } catch (err) {
     console.error(err);
     return reply({ ok: false, error: 'server_error' });
+  }
+}
+
+function write(data) {
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(20000); // คนส่งพร้อมกันให้เข้าทีละคน
+    if (data.action === 'reserve') return reply(reserve(data));
+    if (data.action === 'progress') return reply(progress(data));
+    if (data.action === 'finish') return reply(finish(data));
+    return reply({ ok: false, error: 'bad_request' });
   } finally {
     lock.releaseLock();
   }
@@ -50,15 +66,25 @@ function reserve(data) {
   const at = rows.findIndex((r) => Number(r[COL_NO - 1]) === row[COL_NO - 1]);
   if (at < 0) {
     writeRows(sheet, sheet.getLastRow() + 1, [withStatus(row, DOING)]);
+    saveWeb(row, data.session);
     return { ok: true };
   }
   // เครื่องเดิมรีเฟรชหน้าก่อนตอบข้อแรก ให้ใช้เลขเดิมต่อได้
   const replaces = Array.isArray(data.replaces) ? data.replaces : [];
   if (rows[at][COL_STATUS - 1] === DOING && replaces.indexOf(rows[at][0]) >= 0) {
     writeRows(sheet, at + 2, [withStatus(row, DOING)]);
+    saveWeb(row, data.session);
     return { ok: true };
   }
   return { ok: false, error: 'taken' };
+}
+
+function progress(data) {
+  const row = data.person;
+  if (!validPerson(row)) return { ok: false, error: 'bad_request' };
+  const mine = readRows(getSheet(PEOPLE_SHEET, PEOPLE_HEAD)).find((r) => r[0] === row[0]);
+  if (mine && mine[COL_STATUS - 1] === DOING) saveWeb(row, data.session);
+  return { ok: true };
 }
 
 function finish(data) {
@@ -73,10 +99,54 @@ function finish(data) {
 
   const sheet = getSheet(TRIAL_SHEET, TRIAL_HEAD);
   if (!readRows(sheet).some((r) => r[0] === row[0])) writeRows(sheet, sheet.getLastRow() + 1, trials);
+  saveWeb(row, data.session);
   // แถวที่จองไว้ถูกลบไปแล้ว: เก็บผลไว้ก่อนเสมอ และเตือนถ้าเลขซ้ำกับคนอื่น
   const clash = at < 0 && rows.some((r) => Number(r[COL_NO - 1]) === row[COL_NO - 1]);
   writeRows(people, at >= 0 ? at + 2 : people.getLastRow() + 1, [withStatus(row, clash ? 'ครบ (เลขที่ซ้ำ โปรดตรวจ)' : DONE)]);
   return { ok: true };
+}
+
+/* ---------- ผลสำหรับหน้าผู้วิจัย ---------- */
+function saveWeb(row, session) {
+  if (!session || session.sessionId !== row[0]) return;
+  const text = JSON.stringify(session);
+  if (text.length > CHUNK * 3) return;
+  const sheet = getSheet(WEB_SHEET, WEB_HEAD);
+  const at = webIndex(sheet).findIndex((r) => r[0] === row[0]);
+  // เติม ~ นำหน้า กันชีตอ่านข้อความเป็นสูตรหรือตัวเลข
+  const parts = [0, 1, 2].map((i) => `~${text.slice(i * CHUNK, (i + 1) * CHUNK)}`);
+  sheet.getRange(at < 0 ? sheet.getLastRow() + 1 : at + 2, 1, 1, WEB_HEAD.length).setValues([[row[0], row[COL_NO - 1], Date.now(), ...parts]]);
+  SpreadsheetApp.flush();
+}
+function webIndex(sheet) {
+  const n = sheet.getLastRow() - 1;
+  return n > 0 ? sheet.getRange(2, 1, n, 3).getValues() : [];
+}
+
+function results(data) {
+  const key = PropertiesService.getScriptProperties().getProperty('VIEW_KEY') || '';
+  if (key.length < MIN_KEY) return { ok: false, error: 'no_key' };
+  const cache = CacheService.getScriptCache();
+  const wrong = Number(cache.get('wrong') || 0);
+  if (wrong >= MAX_WRONG) return { ok: false, error: 'locked' };
+  if (data.key !== key) {
+    cache.put('wrong', String(wrong + 1), 600);
+    return { ok: false, error: 'wrong_key' };
+  }
+  // แสดงเฉพาะคนที่ยังมีแถวในแผ่นสรุปรายคน ลบแถวนั้นแล้วหน้าเว็บจะไม่แสดง
+  const people = {};
+  readRows(getSheet(PEOPLE_SHEET, PEOPLE_HEAD)).forEach((r) => { people[r[0]] = true; });
+  const have = data.have || {};
+  const sheet = getSheet(WEB_SHEET, WEB_HEAD);
+  const versions = {};
+  const changed = [];
+  webIndex(sheet).forEach((r, i) => {
+    if (!people[r[0]]) return;
+    versions[r[0]] = r[2];
+    if (have[r[0]] === r[2]) return; // หน้าเว็บมีฉบับล่าสุดแล้ว ไม่ต้องส่งซ้ำ
+    changed.push(sheet.getRange(i + 2, 4, 1, 3).getValues()[0].map((x) => String(x).slice(1)).join(''));
+  });
+  return { ok: true, versions, changed };
 }
 
 function validPerson(row) {
