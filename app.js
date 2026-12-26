@@ -4,9 +4,9 @@
  * ไฟล์นี้ = ฝั่งผู้เข้าร่วม การจับเวลา และการบันทึก | admin.js = ฝั่งผู้วิจัย
  * ===================================================================== */
 
-const DB_KEY = 'density_experiment_db_v7';
-// ผลจากเนื้อหาชุดก่อน ๆ (v1 = 9 ข้อ, v2 = 30 ข้อแบบไม่หมุนชุด, v3 = บทความก่อนปรับให้ 30 เรื่องต่างกัน, v4 = ข้อเวลาแบบใช้ข้อมูลจุดเดียว, v5 = ข้อเวลาแบบคำนวณ, v6 = ข้อเวลาแบบเชื่อมโยง) ไม่ใช้แล้ว ลบได้จากหน้าผู้วิจัย
-const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5', 'density_experiment_db_v6'];
+const DB_KEY = 'density_experiment_db_v8';
+// ผลจากเนื้อหาชุดก่อน ๆ (v1 = 9 ข้อ, v2 = 30 ข้อแบบไม่หมุนชุด, v3 = บทความก่อนปรับให้ 30 เรื่องต่างกัน, v4 = ข้อเวลาแบบใช้ข้อมูลจุดเดียว, v5 = ข้อเวลาแบบคำนวณ, v6 = ข้อเวลาแบบเชื่อมโยง, v7 = บทความที่ใช้ในรอบทดลองใช้) ไม่ใช้แล้ว ลบได้จากหน้าผู้วิจัย
+const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5', 'density_experiment_db_v6', 'density_experiment_db_v7'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
 const PLANNED_PARTICIPANTS = 36; // ตารางที่ 3.2: 6 ลำดับ × 6 คน เลขที่จึงใช้ได้ 1–36
