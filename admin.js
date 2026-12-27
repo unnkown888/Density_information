@@ -204,6 +204,7 @@ function renderDetail(id) {
     <p><button class="link" data-action="admin">← รายชื่อผู้เข้าร่วม</button></p>
     <h2>${participantCode(s.participantNo)} · ${esc(s.name)} ${sessionTags(s)}</h2>
     <dl class="facts">
+      <div><dt>เลขที่ในห้อง / ลำดับในตารางถ่วงดุล</dt><dd>${esc(s.participantNo)} / ${planOrder(s.participantNo) || '–'}</dd></div>
       <div><dt>ลำดับการทดลอง (ชุดบทความ)</dt><dd>${orderText(s)}</dd></div>
       <div><dt>วิธีจัดลำดับ / การหมุนชุด</dt><dd>${s.counterbalance === 'random' ? 'สุ่ม' : 'สมดุลตามเลขที่'} / แบบที่ ${esc(s.rotation)}</dd></div>
       <div><dt>อายุ / เพศ</dt><dd>${esc(s.age ?? '–')} / ${esc(s.gender || '–')}</dd></div>
@@ -416,8 +417,8 @@ function saveCSV(name, header, makeRows) {
 }
 const exportLevels = (s) => s.order.filter((lv) => !adminState.exportLevel || lv === adminState.exportLevel);
 const levelSuffix = () => (adminState.exportLevel ? `_${adminState.exportLevel}` : '');
-const DESIGN_COLS = ['participant_id', 'participant_completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled', 'device'];
-const designCells = (s) => [participantCode(s.participantNo), bit(s.completed), s.order.join('>'), s.counterbalance, s.rotation, bit(s.shuffleQuestions), s.device];
+const DESIGN_COLS = ['participant_id', 'plan_order', 'participant_completed', 'level_order', 'level_order_method', 'set_rotation', 'questions_shuffled', 'device'];
+const designCells = (s) => [participantCode(s.participantNo), planOrder(s.participantNo) || '', bit(s.completed), s.order.join('>'), s.counterbalance, s.rotation, bit(s.shuffleQuestions), s.device];
 
 function exportTrialsCSV() {
   saveCSV(`trials${levelSuffix()}`, [...DESIGN_COLS, 'age', 'gender',

@@ -173,7 +173,7 @@ function cleanSession(r) {
   const perm = (list, all) => Array.isArray(list) && list.length === all.length && all.every((x) => list.includes(x));
   const list = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
   const nums = Array.from({ length: 10 }, (_, i) => i + 1);
-  must(r && /^[a-z0-9-]{6,40}$/.test(r.sessionId) && Number.isInteger(r.participantNo) && r.participantNo >= 1 && r.participantNo <= PLANNED_PARTICIPANTS);
+  must(r && /^[a-z0-9-]{6,40}$/.test(r.sessionId) && planOrder(r.participantNo) > 0);
   must(r.stimulusSet === STIMULUS_SET && perm(r.order, LEVEL_KEYS) && r.setMap && perm(LEVEL_KEYS.map((lv) => r.setMap[lv]), TOPIC_SETS));
   must(r.itemOrder && LEVEL_KEYS.every((lv) => perm(r.itemOrder[lv], nums)));
   const order = [...r.order];

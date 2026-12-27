@@ -9,7 +9,12 @@ const DB_KEY = 'density_experiment_db_v9';
 const LEGACY_DB_KEYS = ['density_experiment_db_v1', 'density_experiment_db_v2', 'density_experiment_db_v3', 'density_experiment_db_v4', 'density_experiment_db_v5', 'density_experiment_db_v6', 'density_experiment_db_v7', 'density_experiment_db_v8'];
 const SETTINGS_KEY = 'density_experiment_settings_v1';
 const LEVEL_KEYS = ['low', 'medium', 'high'];
-const PLANNED_PARTICIPANTS = 36; // ตารางที่ 3.2: 6 ลำดับ × 6 คน เลขที่จึงใช้ได้ 1–36
+const CLASS_SIZE = 40; // เลขที่ในห้อง 1–40
+const NOT_JOINING = [1, 28, 34, 37]; // เลขที่ที่ไม่ได้ทำการทดลอง
+// เลขที่ของผู้เข้าร่วมเรียงจากน้อยไปมาก ตำแหน่งในรายการนี้ = ลำดับผู้เข้าร่วม 1–36 ในตารางที่ 3.2 และ 3.3
+const JOINING = Array.from({ length: CLASS_SIZE }, (_, i) => i + 1).filter((no) => !NOT_JOINING.includes(no));
+const PLANNED_PARTICIPANTS = JOINING.length; // 36 = 6 ลำดับ × 6 คน
+const planOrder = (no) => JOINING.indexOf(no) + 1; // เลขที่ 2 → ลำดับ 1, เลขที่ 40 → ลำดับ 36 (0 = ไม่ได้เข้าร่วม)
 const REST_MS = 30000; // เวลาพักระหว่างชุด ไม่รวมในเวลาตอบ
 const BUTTON_DELAY_MS = 3000; // ปุ่มเริ่มข้อฝึกหัดและปุ่มข้ามการพักกดได้หลังจากนี้
 const CLICK_GUARD_MS = 300; // ไม่รับคลิกทันทีหลังเปลี่ยนหน้า กันดับเบิลคลิกข้ามหน้า
@@ -126,13 +131,13 @@ function makeTrial(item, passage, extra = {}) {
   return { item, passage, charCount: passage.replace(/\s/g, '').length, ...extra };
 }
 
-function buildPlan(participantNo, settings) {
-  // ตามตารางที่ 3.2: ลำดับที่ = ((เลขที่ − 1) หาร 6 เหลือเศษ) + 1
+function buildPlan(seq, settings) { // seq = ลำดับผู้เข้าร่วม 1–36 จาก planOrder()
+  // ตามตารางที่ 3.2: ลำดับที่ = ((seq − 1) หาร 6 เหลือเศษ) + 1
   const order = settings.counterbalance === 'random'
     ? PERMS[Math.floor(Math.random() * PERMS.length)]
-    : PERMS[(participantNo - 1) % PERMS.length];
-  // ตามตารางที่ 3.3 (จัตุรัสละติน): เลขที่ 1–6 = A B C, 7–12 = B C A, 13–18 = C A B แล้ววนซ้ำ
-  const rotation = Math.floor((participantNo - 1) / PERMS.length) % TOPIC_SETS.length;
+    : PERMS[(seq - 1) % PERMS.length];
+  // ตามตารางที่ 3.3 (จัตุรัสละติน): seq 1–6 = A B C, 7–12 = B C A, 13–18 = C A B แล้ววนซ้ำ
+  const rotation = Math.floor((seq - 1) / PERMS.length) % TOPIC_SETS.length;
   const setMap = {};
   LEVEL_KEYS.forEach((lv, i) => { setMap[lv] = TOPIC_SETS[(i + rotation) % TOPIC_SETS.length]; });
 
@@ -175,7 +180,7 @@ function renderStart() {
           <input name="name" required maxlength="100" pattern=".*\\S.*" title="กรุณากรอกชื่อจริง" placeholder="ชื่อและนามสกุล">
         </label>
         <label><span>เลขที่ <span class="req">*</span></span>
-          <input name="no" type="number" inputmode="numeric" min="1" max="${PLANNED_PARTICIPANTS}" step="1" required placeholder="1–${PLANNED_PARTICIPANTS}">
+          <input name="no" type="number" inputmode="numeric" min="1" max="${CLASS_SIZE}" step="1" required placeholder="เลขที่ในห้อง">
         </label>
         <label>อายุ (ปี)
           <input name="age" type="number" min="5" max="100" placeholder="เช่น 16">
@@ -206,7 +211,8 @@ function renderStart() {
   const noInput = document.querySelector('#start-form [name=no]');
   noInput.addEventListener('input', () => {
     noInput.setCustomValidity('');
-    if (!noInput.validity.valid) noInput.setCustomValidity(`เลขที่ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง ${PLANNED_PARTICIPANTS}`);
+    if (!noInput.validity.valid) noInput.setCustomValidity(`เลขที่ต้องเป็นจำนวนเต็มตั้งแต่ 1 ถึง ${CLASS_SIZE}`);
+    else if (!planOrder(Number(noInput.value))) noInput.setCustomValidity(`เลขที่ ${Number(noInput.value)} ไม่ได้อยู่ในรายชื่อผู้เข้าร่วม กรุณาตรวจเลขที่ หรือแจ้งผู้วิจัย`);
   });
   document.getElementById('start-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -216,7 +222,7 @@ function renderStart() {
     const fail = (text) => { box.textContent = text; box.hidden = false; button.disabled = false; button.textContent = 'เริ่มการทดลอง'; };
     box.hidden = true;
     const f = new FormData(e.target);
-    const no = parseInt(f.get('no'), 10);
+    const no = Number(f.get('no'));
     // เลขที่ซ้ำไม่ได้ ยกเว้นครั้งก่อนเปิดค้างไว้โดยยังไม่ได้ตอบสักข้อ
     const db2 = loadDB();
     if (db2.sessions.some((x) => Number(x.participantNo) === no && x.trials.length)) {
@@ -253,7 +259,7 @@ function deviceType() {
 }
 
 function newSession(participant, settings) {
-  const plan = buildPlan(participant.participantNo, settings);
+  const plan = buildPlan(planOrder(participant.participantNo), settings);
   const session = {
     sessionId: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
     ...participant,
