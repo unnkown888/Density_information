@@ -6,7 +6,7 @@
 // ผลจากทุกเครื่องต้องใช้รหัส VIEW_KEY ที่เก็บใน Apps Script (ดู google-sheets/วิธีตั้งค่า.md)
 // กันผู้เข้าร่วมเปิดดูหรือกดเปลี่ยนค่าได้ แต่กันคนที่เปิดดูโค้ดไม่ได้
 const RESEARCHER = { user: 'user888', pass: '1234' };
-const adminState = { loggedIn: false, analysisId: '', exportLevel: '' };
+const adminState = { loggedIn: false, analysisId: '', exportLevel: '', cut: false };
 const DEVICE_LABELS = { computer: 'คอมพิวเตอร์', tablet: 'แท็บเล็ต', phone: 'มือถือ' };
 const bySessionNo = (a, b) => a.participantNo - b.participantNo;
 const orderText = (s) => s.order.map((lv) => `${DENSITY_LEVELS[lv].label} (${esc(s.setMap[lv])})`).join(' → ');
@@ -289,13 +289,25 @@ function attachTips() {
   });
 }
 
+/* เกณฑ์ตัดข้อมูล ใช้เหมือนกันทุกคน มีผลเฉพาะตัวเลขในหน้าวิเคราะห์ ไม่ลบหรือแก้ข้อมูลที่เก็บไว้ */
+const GUESS_MS = 1000; // เร็วกว่านี้ถือว่าอ่านข้อความไม่ทัน
+const GUESS_SHARE = 0.5; // เร็วเกินไปตั้งแต่ครึ่งหนึ่งของชุดใดชุดหนึ่ง = ตัดทั้งเวลาและความแม่นยำ
+const MIN_TIMED = 5; // มีเวลาที่ใช้ได้น้อยกว่านี้ในระดับใดระดับหนึ่ง = ตัดเฉพาะเวลา
+function applyCut(sessions) {
+  const anyLevel = (s, test) => LEVEL_KEYS.some((lv) => test(sectionTrials(s, lv)));
+  const guessed = sessions.filter((s) => anyLevel(s, (rows) => rows.filter((t) => validTime(t.rtMs) && t.rtMs < GUESS_MS).length >= rows.length * GUESS_SHARE));
+  const forAccuracy = sessions.filter((s) => !guessed.includes(s));
+  const fewTimes = forAccuracy.filter((s) => anyLevel(s, (rows) => sectionStats(rows).nTime < MIN_TIMED));
+  return { guessed, fewTimes, forAccuracy, forTime: forAccuracy.filter((s) => !fewTimes.includes(s)) };
+}
+
 // ภาพรวม: หาค่าของแต่ละคนก่อน แล้วจึงหา Mean และ SD ระหว่างคน
-function overallStats(sessions, lv) {
-  const each = sessions.map((s) => sectionStats(sectionTrials(s, lv)));
-  const col = (k) => each.map((x) => x[k]).filter(Number.isFinite);
-  const ms = (k) => ({ mean: mean(col(k)), sd: sd(col(k)), n: col(k).length });
-  return { time: ms('mean'), accuracy: ms('accuracy'), total: ms('total'), correct: ms('meanCorrect'), wrong: ms('meanWrong'),
-    nTime: each.reduce((a, x) => a + x.nTime, 0), nAnswered: each.reduce((a, x) => a + x.answered, 0) };
+function overallStats(forTime, forAccuracy, lv) {
+  const stats = (sessions) => sessions.map((s) => sectionStats(sectionTrials(s, lv)));
+  const timed = stats(forTime);
+  const ms = (each, k) => { const xs = each.map((x) => x[k]).filter(Number.isFinite); return { mean: mean(xs), sd: sd(xs), n: xs.length }; };
+  return { time: ms(timed, 'mean'), accuracy: ms(stats(forAccuracy), 'accuracy'), total: ms(timed, 'total'), correct: ms(timed, 'meanCorrect'), wrong: ms(timed, 'meanWrong'),
+    nTime: timed.reduce((a, x) => a + x.nTime, 0) };
 }
 
 function renderAnalysis() {
@@ -303,7 +315,7 @@ function renderAnalysis() {
   const done = sessions.filter((s) => s.completed);
   const one = sessions.find((s) => s.sessionId === adminState.analysisId);
   const ms = (x, d = 2) => `${fmtNum(x.mean, d)} <span class="muted">(${fmtNum(x.sd, d)})</span>`;
-  let charts; let table; let note;
+  let charts; let table; let note; let cutInfo = '';
   if (one) {
     const st = LEVEL_KEYS.map((lv) => ({ label: DENSITY_LEVELS[lv].label, ...sectionStats(sectionTrials(one, lv)) }));
     charts = barChart({ title: 'เวลาเฉลี่ยต่อข้อ', unit: 'วินาทีต่อข้อ', digits: 2, rows: st.map((x) => ({ label: x.label, value: x.mean, sd: x.sd, n: `${x.nTime} ข้อ` })) })
@@ -312,17 +324,30 @@ function renderAnalysis() {
       <tbody>${st.map((x) => `<tr><td><b>${x.label}</b></td><td>${ms({ mean: x.mean, sd: x.sd })}</td><td>${secText(x.meanCorrect)}</td><td>${secText(x.meanWrong)}</td><td>${secText(x.total)}</td><td>${fmtNum(x.accuracy, 1)}</td><td>${x.nTime}/${x.n}</td></tr>`).join('')}</tbody>`;
     note = 'SD ของรายบุคคลคือการกระจายของเวลาระหว่างข้อในชุดเดียวกัน';
   } else {
-    const st = LEVEL_KEYS.map((lv) => ({ label: DENSITY_LEVELS[lv].label, ...overallStats(done, lv) }));
+    const cut = applyCut(done);
+    const forTime = adminState.cut ? cut.forTime : done;
+    const forAccuracy = adminState.cut ? cut.forAccuracy : done;
+    const codes = (list) => (list.length ? list.map((s) => participantCode(s.participantNo)).join(', ') : 'ไม่มี');
+    cutInfo = `<label class="search">การตัดข้อมูล
+      <select id="cut"><option value="">ก่อนตัด (ทุกคนที่ทำครบ)</option><option value="1" ${adminState.cut ? 'selected' : ''}>หลังตัดตามเกณฑ์</option></select>
+    </label>
+    <ul class="small">
+      <li>ตอบเร็วกว่า ${GUESS_MS / 1000} วินาทีตั้งแต่ครึ่งหนึ่งของชุดใดชุดหนึ่ง (ตัดทั้งเวลาและความแม่นยำ): <b>${codes(cut.guessed)}</b></li>
+      <li>มีเวลาที่ใช้ได้ไม่ถึง ${MIN_TIMED} ข้อในระดับใดระดับหนึ่ง (ตัดเฉพาะเวลา): <b>${codes(cut.fewTimes)}</b></li>
+      <li class="muted">${adminState.cut ? 'กำลังแสดงผลหลังตัดคนข้างบนออก' : 'กำลังแสดงผลก่อนตัด คนข้างบนยังถูกนับรวม'} · ข้อมูลที่เก็บไว้ไม่ถูกลบ</li>
+    </ul>`;
+    const st = LEVEL_KEYS.map((lv) => ({ label: DENSITY_LEVELS[lv].label, ...overallStats(forTime, forAccuracy, lv) }));
     charts = barChart({ title: 'เวลาเฉลี่ยต่อข้อ', unit: 'วินาทีต่อข้อ', digits: 2, rows: st.map((x) => ({ label: x.label, value: x.time.mean, sd: x.time.sd, n: `${x.time.n} คน` })) })
       + barChart({ title: 'ความแม่นยำเฉลี่ย', unit: '%', digits: 1, max: 100, rows: st.map((x) => ({ label: x.label, value: x.accuracy.mean, sd: x.accuracy.sd, n: `${x.accuracy.n} คน` })) });
-    table = `<thead><tr><th>ระดับ</th><th>เวลาเฉลี่ยต่อข้อ<br>Mean (SD) วินาที</th><th>เฉลี่ยข้อที่ถูก<br>Mean (SD) วินาที</th><th>เฉลี่ยข้อที่ผิด<br>Mean (SD) วินาที</th><th>เวลารวมของชุด<br>Mean (SD) วินาที</th><th>ความแม่นยำ<br>Mean (SD) %</th><th>จำนวนคน</th><th>ข้อที่ใช้คิดเวลา</th></tr></thead>
-      <tbody>${st.map((x) => `<tr><td><b>${x.label}</b></td><td>${ms(x.time)}</td><td>${ms(x.correct)}</td><td>${ms(x.wrong)}</td><td>${ms(x.total)}</td><td>${ms(x.accuracy, 1)}</td><td>${x.time.n}</td><td>${x.nTime}/${done.length * 10}</td></tr>`).join('')}</tbody>`;
-    note = `ใช้เฉพาะผู้ที่ทำครบ ${done.length} คน โดยหาค่าของแต่ละคนจาก 10 ข้อก่อน แล้วจึงหา Mean และ SD ระหว่างคน (SD แบบ n − 1)`;
+    table = `<thead><tr><th>ระดับ</th><th>เวลาเฉลี่ยต่อข้อ<br>Mean (SD) วินาที</th><th>เฉลี่ยข้อที่ถูก<br>Mean (SD) วินาที</th><th>เฉลี่ยข้อที่ผิด<br>Mean (SD) วินาที</th><th>เวลารวมของชุด<br>Mean (SD) วินาที</th><th>ความแม่นยำ<br>Mean (SD) %</th><th>จำนวนคน<br>เวลา / ความแม่นยำ</th><th>ข้อที่ใช้คิดเวลา</th></tr></thead>
+      <tbody>${st.map((x) => `<tr><td><b>${x.label}</b></td><td>${ms(x.time)}</td><td>${ms(x.correct)}</td><td>${ms(x.wrong)}</td><td>${ms(x.total)}</td><td>${ms(x.accuracy, 1)}</td><td>${x.time.n} / ${x.accuracy.n}</td><td>${x.nTime}/${forTime.length * 10}</td></tr>`).join('')}</tbody>`;
+    note = `${adminState.cut ? `หลังตัดตามเกณฑ์: คิดเวลาจาก ${forTime.length} คน และความแม่นยำจาก ${forAccuracy.length} คน จากผู้ที่ทำครบ ${done.length} คน` : `ใช้เฉพาะผู้ที่ทำครบ ${done.length} คน`} โดยหาค่าของแต่ละคนจาก 10 ข้อก่อน แล้วจึงหา Mean และ SD ระหว่างคน (SD แบบ n − 1)`;
   }
   adminScreen('analysis', `
     <label class="search">ข้อมูลที่แสดง
       <select id="who"><option value="">ภาพรวมทุกคนที่ทำครบ</option>${sessions.map((s) => `<option value="${esc(s.sessionId)}" ${s === one ? 'selected' : ''}>${participantCode(s.participantNo)} · ${esc(s.name)}${s.completed ? '' : ' (ไม่ครบ)'}</option>`).join('')}</select>
     </label>
+    ${cutInfo}
     <div class="charts">${charts}</div>
     <p class="muted small">เส้นตั้งบนแท่งคือ ±1 SD</p>
     <div class="table-wrap"><table class="num">${table}</table></div>
@@ -334,6 +359,7 @@ function renderAnalysis() {
       <li>ความแม่นยำ: จำนวนข้อที่ถูก ÷ จำนวนข้อที่ตอบ × 100</li>
     </ul>`);
   document.getElementById('who').addEventListener('change', (e) => { adminState.analysisId = e.target.value; renderAnalysis(); });
+  document.getElementById('cut')?.addEventListener('change', (e) => { adminState.cut = e.target.value === '1'; renderAnalysis(); });
   attachTips();
 }
 
